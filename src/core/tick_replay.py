@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict, deque
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from pydantic import Field
 
@@ -82,6 +82,25 @@ class ReplayResult(Contract):
     fills: tuple[Fill, ...]
 
 
+class _Flow(NamedTuple):
+    notional: float
+    volume: float
+    bought: float
+    sold: float
+
+    def add(self, tick: Tick) -> _Flow:
+        size = tick.size
+        return _Flow(
+            self.notional + tick.price * size,
+            self.volume + size,
+            self.bought + (size if tick.side == "buy" else 0),
+            self.sold + (size if tick.side == "sell" else 0),
+        )
+
+
+_EMPTY_FLOW = _Flow(0.0, 0.0, 0.0, 0.0)
+
+
 class TickEngine:
     """One asset and venue per engine. State is local to the simulation."""
 
@@ -92,7 +111,8 @@ class TickEngine:
         self._seen = OrderedDict()
         self._window = deque()
         self._entries = deque()
-        self._notional = self._volume = self._signed = self._known = 0.0
+        self._incoming = _EMPTY_FLOW
+        self._suffixes: list[_Flow] = []
         self._pending: tuple[bool, datetime] | None = None
         self._last_fill: datetime | None = None
         self._bucket = None
@@ -103,28 +123,28 @@ class TickEngine:
     def stats(self):
         return TickStats(**self._counts)
 
-    @staticmethod
-    def _flow(tick):
-        return tick.size if tick.side == "buy" else -tick.size if tick.side == "sell" else 0.0
-
-    def _advance_window(self, tick):
+    def _advance_window(self, tick: Tick) -> tuple[float, float | None]:
+        # The window consists of an expiring suffix and new arrivals. Build
+        # suffix totals once per window, then expire one with each pop. This
+        # avoids subtracting large prints from tiny lots or retaining phantom
+        # signed volume after the last classified trade. Amortized O(1).
         if len(self._window) == self.plan.lookback:
-            old = self._window.popleft()
-            self._notional -= old.price * old.size
-            self._volume -= old.size
-            self._signed -= self._flow(old)
-            self._known -= abs(self._flow(old))
+            if not self._suffixes:
+                suffix = _EMPTY_FLOW
+                for trade in reversed(self._window):
+                    suffix = suffix.add(trade)
+                    self._suffixes.append(suffix)
+                self._incoming = _EMPTY_FLOW
+            self._suffixes.pop()
+            self._window.popleft()
         self._window.append(tick)
-        self._notional += tick.price * tick.size
-        self._volume += tick.size
-        self._signed += self._flow(tick)
-        self._known += abs(self._flow(tick))
-        # Rebase periodically to bound floating-point drift in long-running streams.
-        if self._counts["accepted"] % 4096 == 0 or self._volume <= 0:
-            self._volume = sum(t.size for t in self._window)
-            self._notional = sum(t.price * t.size for t in self._window)
-            self._signed = sum(self._flow(t) for t in self._window)
-            self._known = sum(abs(self._flow(t)) for t in self._window)
+        self._incoming = self._incoming.add(tick)
+        old = self._suffixes[-1] if self._suffixes else _EMPTY_FLOW
+        vwap = (old.notional + self._incoming.notional) / (old.volume + self._incoming.volume)
+        buys = old.bought + self._incoming.bought
+        sells = old.sold + self._incoming.sold
+        imbalance = (buys - sells) / (buys + sells) if buys or sells else None
+        return vwap, imbalance
 
     def _bucket_trade(self, tick):
         finished = None
@@ -134,15 +154,15 @@ class TickEngine:
                 finished = Bar(**self._bucket)
             stamp = int(tick.event_time.timestamp())
             start = datetime.fromtimestamp(stamp - stamp % width, timezone.utc)
-            self._bucket = dict(
-                start=start,
-                end=start + timedelta(seconds=width),
-                open=tick.price,
-                low=tick.price,
-                high=tick.price,
-                close=tick.price,
-                volume=tick.size,
-            )
+            self._bucket = {
+                "start": start,
+                "end": start + timedelta(seconds=width),
+                "open": tick.price,
+                "low": tick.price,
+                "high": tick.price,
+                "close": tick.price,
+                "volume": tick.size,
+            }
         else:
             self._bucket["high"] = max(self._bucket["high"], tick.price)
             self._bucket["low"] = min(self._bucket["low"], tick.price)
@@ -193,7 +213,8 @@ class TickEngine:
             return None
         if self._last and tick.event_time - self._last.event_time > timedelta(seconds=30):
             self._window.clear()
-            self._notional = self._volume = self._known = self._signed = 0.0
+            self._suffixes.clear()
+            self._incoming = _EMPTY_FLOW
             self._pending = None
             self._counts["gaps"] += 1
         self._seen[tick.trade_id] = None
@@ -201,9 +222,8 @@ class TickEngine:
             self._seen.popitem(last=False)
         self._last = tick
         self._counts["accepted"] += 1
-        self._advance_window(tick)
+        vwap, imbalance = self._advance_window(tick)
         move = (tick.price / self._window[0].price - 1) * 10_000
-        imbalance = max(-1, min(1, self._signed / self._known)) if self._known > 0 else None
         spread = None if tick.bid is None else 20_000 * (tick.ask - tick.bid) / (tick.ask + tick.bid)
         fill = self._execute(tick, spread)
         if fill:
@@ -235,7 +255,7 @@ class TickEngine:
             lag_ms=lag,
             return_bps=move,
             imbalance=imbalance,
-            vwap=self._notional / self._volume,
+            vwap=vwap,
             spread_bps=spread,
             signal=signal,
             equity=equity,
