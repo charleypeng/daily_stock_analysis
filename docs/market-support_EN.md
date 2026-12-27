@@ -1,5 +1,43 @@
 # Market Support & Boundaries
 
+## Strategy lab and BTC/USD
+
+**Backtests → Strategy lab** loads 240 closed BTC-USD daily bars on entry. Report backtests still evaluate saved analyses. Lab results do not create trades, portfolio entries or exchange orders. Equities use the existing provider chain and exchange calendars for daily bars. In the lab, `BTC`, `XBT`, `BTC/USD` and `比特币` mean `BTC-USD` spot. No stablecoin conversion, leverage, derivatives or tokenized equities are implied.
+
+| Public venue | ID | Maximum closed bars per request | Scope |
+| --- | --- | ---: | --- |
+| [Coinbase Exchange](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles) | `coinbase` | 300 | [Trade matches](https://docs.cdp.coinbase.com/exchange/websocket-feed/channels) invert maker side to aggressor side. Initial snapshots are ignored |
+| [Kraken](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) | `kraken` | 719 | Discards the last uncommitted bar. REST ticker time is unknown. [WebSocket v2](https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/trade) carries trade timestamps |
+| [Bitstamp](https://www.bitstamp.net/api/) | `bitstamp` | 1,000 | Excludes the current bar and retains microsecond trade timestamps |
+
+All three support `1m / 5m / 15m / 1h / 1d` without trading credentials. Check local access, rate limits, licensing and redistribution terms before use. Public feeds may lag, fail or miss trades. `auto` tries eligible venues in table order and can retry on poor data quality. Check `source`, `fallback_from` and `quality`. A series never combines venues. Selecting a venue pins the request.
+
+### Data contract
+
+All paths below use `/api/v1/quant` and the existing Web session policy. See the server's `/docs` for schemas. Fields and query names use snake case.
+
+| Path | Purpose |
+| --- | --- |
+| `GET /providers` and `GET /strategies` | Capabilities, supported intervals, bar limits and defaults |
+| `GET /quote?symbol=BTC-USD&provider=bitstamp` | Price, top of book, volume window, event and fetch times. Fetch time never replaces an unknown source time |
+| `GET /bars?symbol=BTC-USD&interval=1h&limit=240` | Closed OHLCV and gap count. UTC, start inclusive and end exclusive. Volume in BTC or shares, unknown values remain null |
+| `GET /news?symbol=BTC&limit=5` | Deduplicated headlines, timestamps, sources, links and topic tags. Default Yahoo Finance with [CoinDesk RSS](https://www.coindesk.com/coindesk-news/2021/09/17/coindesk-rss) fallback for Bitcoin. Only explicit `provider=configured` uses the configured search chain, which may incur charges |
+| `POST /research` | Example request `{"symbol":"BTC-USD","provider":"auto","interval":"1h","limit":240,"plan":{"strategy":"walk_forward","costs":{"fee_bps":10,"slippage_bps":5}}}` |
+| `POST /research/replay` | Submit `history` and `plan` from a study for offline reproduction. The caller is responsible for data authenticity |
+| `POST /screen` | Example `{"symbols":["AAPL","MSFT","BTC-USD"],"target":"long"}`. Up to ten symbols ranked by holdout excess return. Exclusions include reasons. Trading calendars and dates can differ |
+| `GET /stream?symbol=BTC-USD&provider=auto&bucket_seconds=5` | SSE with 1, 5, 15 or 60 second buckets. Events include `session`, `tick`, `filtered`, `heartbeat`, `reconnecting` and `end` |
+| `POST /replay` | Offline input `{"ticks":[{"symbol":"BTC-USD","source":"sample","trade_id":"1","event_time":"2025-01-01T00:00:00Z","price":100,"size":0.2,"side":"buy"}]}`. Up to 10,000 trades with an optional `plan`. Side is aggressor buy, sell or unknown. Optional bid and ask must be paired |
+
+Implement `data_provider.market_feed.MarketFeed` and register a unique `FeedSpec` in `MarketFeedService` to add a feed. Clients select IDs, never arbitrary gateway URLs. Raise `FeedUnavailable` for transport errors. Unsupported input or unverified gaps return 422. Exhausted sources return 503. Install `websockets` via `requirements.txt` and rebuild Docker or desktop distributions. No environment change is required.
+
+### Research and execution conventions
+
+- `trend` compares fast and slow averages. `breakout` uses the previous slow-window high and fast-window low. `reversion` enters two standard deviations below the mean and exits at the mean. `momentum` compares slow-window returns with realized noise. `walk_forward` selects by trailing 60-bar net return minus absolute drawdown every 20 bars. All start on the same date and require at least `max(20, slow) + 81` completed bars.
+- Signal at close, fill at next open. Fractional units, fees and adverse slippage on both sides, 90% initial allocation per entry. Stops use the stop price or a worse opening gap. Intrabar stops are reported at the closing observation. The closing drawdown limit forces exit at the next open and halts entries. Final positions are marked to market without liquidation. Buy and hold invests all capital at the first tested open including entry costs.
+- The final 25% (at least ten bars) restarts from cash. Rolling retraining uses only prior observations. Win rate counts closed trades. Volatility, Sharpe and Sortino require 30 days and 30 bars. Annualization uses zero risk-free rate, 252 periods for stocks and 365.25 days divided by the BTC interval. CAGR and Calmar require 365 days. Tail return averages the worst 5% of individual period returns.
+- The separate tick account uses a 30-trade momentum and volume imbalance window by default. Simulated fills require a later trade at least 100 ms after the signal. Buys use ask and sells use bid if provided. Trade-only feeds cannot estimate true spread. Entries use at most 20% by default and are capped at six per minute. Drop recent duplicates, late and stale events. A gap over 30 seconds clears pending decisions and rolling statistics. Reconnect starts a new book with at most six connection attempts. Matching subscribers in one worker share the session. Display updates are sampled and slow consumers disconnected.
+- No simulation of taxes, board lots, price limits, T+1, queue priority, exchange acknowledgements or market impact. Stale histories suppress current targets. This is paper research. Simulated performance does not guarantee future results.
+
 ## A-share Stock and ETF Capital Flow
 
 A-share ETFs currently lack capital-flow coverage. When the status is `not_supported`, decision diagnostics record that the instrument is unsupported and the capital-flow guard leaves the buy recommendation and score intact. For ordinary A-shares, if neither stock nor sector flow is available, an error from the primary source is marked `failed` and an empty result is marked `partial`. When the fundamental pipeline is disabled or no capital-flow provider is configured for a market that can support it (such as HK without Futu OpenD), diagnostics record `Capital flow source unsupported` and buy recommendations are still cautiously downgraded.

@@ -239,6 +239,11 @@ class IntelligenceService:
             "page_size": max(1, min(int(filters.get("page_size") or 50), 100)),
         }
 
+    def preview_feed(self, payload: Dict[str, Any], *, limit: int) -> List[FeedEntry]:
+        """Read a bounded, validated feed without creating a subscription or writing items."""
+        fields = self._normalize_source_fields(payload)
+        return self._fetch_feed_entries(fields, limit=max(1, min(limit, self.config.news_intel_max_items_per_source)))
+
     def test_source(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         fields = self._normalize_source_fields(payload)
         entries = self._fetch_feed_entries(fields, limit=min(5, self.config.news_intel_max_items_per_source))

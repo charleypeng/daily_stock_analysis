@@ -1,5 +1,43 @@
 # 市场支持与边界
 
+## 策略实验室与 BTC/USD
+
+进入 **回测 → 策略实验室** 会加载 BTC-USD 的最近 240 根已收盘日线。报告回测仍评估已有分析记录。实验室独立计算，不写持仓、不发送委托。选择股票时复用现有行情链与交易所日历，只提供日线。`BTC`、`XBT`、`BTC/USD` 和 `比特币` 在实验室都指向 `BTC-USD` 现货，不提供 BTC/USDT、杠杆、合约或代币化股票。
+
+| 免费公开源 | 标识 | 单次最多已收盘 K 线 | 行情边界 |
+| --- | --- | ---: | --- |
+| [Coinbase Exchange](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles) | `coinbase` | 300 | [逐笔成交](https://docs.cdp.coinbase.com/exchange/websocket-feed/channels)的挂单方向转换为主动方，忽略订阅快照 |
+| [Kraken](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) | `kraken` | 719 | 丢弃最后一根未定稿 K 线。REST 报价没有成交时间，时效标记 `unknown`。可用 [WebSocket v2](https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/trade) |
+| [Bitstamp](https://www.bitstamp.net/api/) | `bitstamp` | 1,000 | 请求排除当前 K 线，逐笔数据保留微秒时间 |
+
+三者都无需账户或交易密钥，支持 `1m / 5m / 15m / 1h / 1d`。使用前核对当地可用性、限流、授权与再分发条款。公开接口可能延迟、中断或缺失成交，不承诺最低延迟。`auto` 按表中顺序选择满足请求的来源，失败或数据质量不足时尝试下一家。`source`、`fallback_from` 和 `quality` 标注结果。不会拼接不同场所的 K 线。指定来源时仅访问该来源。
+
+### 数据接口
+
+统一前缀 `/api/v1/quant`，沿用 Web 登录策略。在服务的 `/docs` 查看可执行契约。查询参数和 JSON 字段用蛇形命名。
+
+| 路由 | 用途 |
+| --- | --- |
+| `GET /providers`、`GET /strategies` | 查询能力、周期、长度上限和研究默认值 |
+| `GET /quote?symbol=BTC-USD&provider=bitstamp` | 价格、买卖一档、成交量窗口、行情时间和获取时间。无时间时不使用抓取时间替代 |
+| `GET /bars?symbol=BTC-USD&interval=1h&limit=240` | 已收盘 OHLCV 和缺口数。所有时间为 UTC，区间左闭右开，成交量单位为 BTC 或股，未知值为 null |
+| `GET /news?symbol=BTC&limit=5` | 按时间去重的标题、来源、链接与主题。默认用 Yahoo Finance，BTC 还可回退到 [CoinDesk RSS](https://www.coindesk.com/coindesk-news/2021/09/17/coindesk-rss)。明确选 `provider=configured` 才使用现有搜索配置，可能计费 |
+| `POST /research` | 请求示例 `{"symbol":"BTC-USD","provider":"auto","interval":"1h","limit":240,"plan":{"strategy":"walk_forward","costs":{"fee_bps":10,"slippage_bps":5}}}` |
+| `POST /research/replay` | 传入上一步返回的 `history` 和 `plan` 离线复算。外部数据由调用者保证真实性 |
+| `POST /screen` | 如 `{"symbols":["AAPL","MSFT","BTC-USD"],"target":"long"}`，至多 10 个标的，按样本外超额收益排序并列出排除原因。跨市场日历和窗口不同 |
+| `GET /stream?symbol=BTC-USD&provider=auto&bucket_seconds=5` | SSE，支持 1、5、15、60 秒桶。`session`、`tick`、`filtered`、`heartbeat`、`reconnecting`、`end` 事件分别指示会话、数据、过滤、保活、重连和结束 |
+| `POST /replay` | 离线提交 `{"ticks":[{"symbol":"BTC-USD","source":"sample","trade_id":"1","event_time":"2025-01-01T00:00:00Z","price":100,"size":0.2,"side":"buy"}]}`。每次最多 10,000 笔，可附 `plan`，`side` 为主动买、主动卖或 `unknown`，可同时提供 `bid` 和 `ask` |
+
+扩展行情源时实现 `data_provider.market_feed.MarketFeed`，在 `MarketFeedService` 构造器中注册唯一 `FeedSpec`。客户端只选已注册标识，不传任意网关地址。传输错误转换为 `FeedUnavailable`。请求不支持或缺口未核验返回 422，全源不可用返回 503。新增依赖 `websockets` 随 `requirements.txt` 安装，Docker 与桌面重新构建时同步，无环境变量变更。
+
+### 研究与执行口径
+
+- `trend` 比较快慢均线，`breakout` 使用此前慢窗口高点与快窗口低点，`reversion` 在慢均线下两个标准差进入、回归均线退出，`momentum` 比较慢窗口动量和同期波动门槛。`walk_forward` 在过去 60 根中按净收益减最大回撤绝对值选策，每 20 根再训练一次。各策略共用起始日。最少需要 `max(20, slow) + 81` 根已收盘数据。
+- 在收盘计算目标，下一期开盘才可模拟成交。按可分割份额计算，双边计手续费与不利滑点，开仓默认 90%。跌穿止损按止损价，向下跳空按开盘价。盘中止损时间用该期结束时间标注。收盘回撤触及上限后下一期开盘退出并停机。期末按市价计值，无强平。买入持有基准首期开盘满仓并包含买入成本。
+- 末段 25%（至少 10 根）用独立初始现金重算。滚动策略在验证期间仍然只使用各时点以前的数据。胜率只计已平仓交易。样本少于 30 天或 30 根不显示年化波动、夏普和 Sortino。无风险利率取零，股票采用每年 252 期，BTC 按 365.25 天与周期换算。CAGR 和 Calmar 至少需要 365 天。预期尾部收益取最差 5% 的单期收益均值。
+- 逐笔使用独立模拟账户，默认按最近 30 笔动量和主动成交量差发出信号，延迟至少 100 毫秒后才在后续成交撮合。可用买卖价时按买入卖一、卖出买一计算，只有成交价时无法估算真实价差。默认入场上限 20%，每分钟最多开仓 6 次。过滤近期重复、乱序和超时行情，超过 30 秒的间断清空待执行信号和统计窗口。重连重置账户，最多 6 次连接尝试。同进程同参数共享行情及模拟状态，前端抽样刷新，慢消费者断开。
+- 不模拟税费、整手、涨跌停、T+1、订单队列、冲击或交易所回执。模拟不是托管交易或低延迟实盘服务。过期历史只展示研究结果，不能产生有效实时目标。历史回测不保证未来表现。
+
 ## A 股个股与 ETF 资金流
 
 A 股 ETF 暂不提供该资金流数据。标记为 `not_supported` 时，决策诊断记录“当前标的暂不支持资金流”，资金流护栏不因此降低买入结论或评分。普通 A 股的个股和板块资金流都没有可用结果时，主数据源请求出错标记为 `failed`，空数据标记为 `partial`；当基本面管线被关闭或未配置可用资金流源（例如港股未启用富途 OpenD）时，诊断文案记录“市场或当前源暂不支持资金流”，买入结论仍会因缺少资金面确认执行谨慎降级。

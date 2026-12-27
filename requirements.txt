@@ -54,6 +54,7 @@ requests>=2.31.0            # HTTP requests
 markdown2>=2.4.0            # Markdown to HTML
 imgkit>=1.2.0              # Markdown to image; requires wkhtmltopdf
 fake-useragent>=1.4.0       # Random User-Agent support
+websockets>=14.2,<17         # Public market trade feeds (asyncio)
 httpx[socks]                # HTTP client with SOCKS proxy support (native LLM transport & network requests)
 dingtalk-stream >= 0.24.3    # DingTalk Stream SDK
 wecom-aibot-python-sdk >= 1.0.2    # WeCom AI Bot (smart robot) WebSocket long-connection SDK; optional at runtime (degrades gracefully when missing)
