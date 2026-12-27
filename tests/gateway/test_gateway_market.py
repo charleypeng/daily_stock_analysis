@@ -124,6 +124,23 @@ def test_trade_replay_uses_the_public_normalizer_and_only_returns_prints_on_requ
     assert parse_message("/trades BTC coinbase") == cmd
 
 
+def test_telegram_preserves_one_satoshi_and_does_not_round_small_prints_to_zero():
+    from data_provider.bitcoin import Coinbase
+    from src.services.market_feed_service import MarketFeedService
+    from tests.test_market_feed import client, clock
+    from tests.test_trade_tape import coin
+
+    trades = [coin(size="0.00000004"), coin(9, side="sell", size="0.00000001")]
+    service = QuantService(MarketFeedService([Coinbase(get=client(trades), clock=clock)]))
+    cmd = parse_message("逐笔 BTC coinbase")
+    actor = Principal(id="reader", token_env="DSA_GATEWAY_SAMPLE")
+    report = execute(actor, "telegram", cmd, quant=service)
+    assert report["metrics"]["buy_volume"] == 1e-8
+    assert report["metrics"]["sell_volume"] == 4e-8
+    assert "主动买 0.00000001 · 主动卖 0.00000004 BTC" in describe(cmd, report)
+    assert "Buyer 0.00000001 · Seller 0.00000004 BTC" in describe(cmd, report, language="en")
+
+
 def test_order_book_message_marks_partial_sweeps_in_both_languages():
     from src.services.market_feed_service import MarketFeedService
     from tests.test_market_depth import cb

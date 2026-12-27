@@ -9,6 +9,15 @@ def _pct(value):
     return "—" if value is None else f"{value:+.2f}%"
 
 
+def _quantity(value: float | None) -> str:
+    """Format nonnegative amounts without hiding small trades or simulation residuals."""
+    if value is None:
+        return "—"
+    if 0 < value < 1e-8:
+        return "<0.00000001"
+    return f"{value:.8f}".rstrip("0").rstrip(".")
+
+
 def explain_error(code, *, language="zh"):
     messages = {
         "forbidden": ("无权访问该操作或账户。", "Operation or account not permitted."),
@@ -111,8 +120,8 @@ def describe(command: Command, result: dict, *, language="zh", email=False) -> s
             f"{tape['instrument']['symbol']} · {tape['source']} · {tape['quality']} · {resolution}\n"
             f"{metrics['start']} → {metrics['end']}\n"
             f"{say('历史回放', 'History')} {stats['accepted']} · {say('间隔超过30秒', 'Gaps >30s')} {stats['gaps']}\n"
-            f"{say('主动买', 'Buyer')} {metrics['buy_volume']:.6f} · "
-            f"{say('主动卖', 'Seller')} {metrics['sell_volume']:.6f} BTC\n"
+            f"{say('主动买', 'Buyer')} {_quantity(metrics['buy_volume'])} · "
+            f"{say('主动卖', 'Seller')} {_quantity(metrics['sell_volume'])} BTC\n"
             f"{say('模拟成交', 'Paper fills')} {result['fill_count']} · {result['plan']['latency_ms']} ms\n"
             f"{say('净收益', 'Net')} {_pct(metrics['net_return_pct'])} · "
             f"{say('最大回撤', 'Drawdown')} {_pct(metrics['max_drawdown_pct'])}\n"
@@ -124,7 +133,7 @@ def describe(command: Command, result: dict, *, language="zh", email=False) -> s
         def sweep(side):
             value = result[side]
             if not value["complete"]:
-                return f"{say('深度不足，缺口', 'Insufficient depth, short by')} {value['unfilled']} BTC"
+                return f"{say('深度不足，缺口', 'Insufficient depth, short by')} {_quantity(value['unfilled'])} BTC"
             return f"{value['average_price']:.2f} USD · {value['impact_bps']:.3f} bp"
 
         when = book["event_time"] or f"{say('获取时间', 'Fetched')} {book['fetched_at']}"
@@ -133,7 +142,7 @@ def describe(command: Command, result: dict, *, language="zh", email=False) -> s
             f"{say('买一', 'Bid')} {book['bids'][0]['price']} · {say('卖一', 'Ask')} {book['asks'][0]['price']}\n"
             f"{say('价差', 'Spread')} {result['spread_bps']:.3f} bp · {say('深度不平衡', 'Imbalance')} "
             f"{_pct(result['imbalance'] * 100)}\n"
-            f"{say('模拟', 'Paper')} {result['quantity']} BTC\n"
+            f"{say('模拟', 'Paper')} {_quantity(result['quantity'])} BTC\n"
             f"{say('买入', 'Buy')} {sweep('buy')}\n{say('卖出', 'Sell')} {sweep('sell')}"
         )
     if command.action == "bars":
@@ -142,7 +151,7 @@ def describe(command: Command, result: dict, *, language="zh", email=False) -> s
                 f"{result['instrument']['symbol']} · {result['source']} · {result['interval']} · {result['quality']} · {basis(result)}",
                 say("截止时间 / 开 高 低 收 量", "End / O H L C V"),
                 *(
-                    f"{b['end']} / {b['open']} {b['high']} {b['low']} {b['close']} {b['volume'] if b['volume'] is not None else '—'}"
+                    f"{b['end']} / {b['open']} {b['high']} {b['low']} {b['close']} {_quantity(b['volume'])}"
                     for b in result["bars"][-5:]
                 ),
             ]
