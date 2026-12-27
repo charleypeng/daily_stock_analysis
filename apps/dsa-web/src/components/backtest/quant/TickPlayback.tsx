@@ -4,7 +4,7 @@ import { quantApi } from '../../../api/quant';
 import type { LabText } from '../../../locales/quantLab';
 import type { TickReport, TickSample } from '../../../types/quant';
 import { Button, Input } from '../../common';
-import { number, pct, price, tone, utc } from './format';
+import { formatQuantity, number, pct, price, tone, utc } from './format';
 import { FillTable } from './FillTable';
 import { downloadSample, readTicks } from './sample';
 
@@ -55,8 +55,8 @@ function ReplayStats({ data, text }: { data: Snapshot; text: LabText }) {
       <div className="flex flex-wrap items-start justify-between gap-3 text-xs text-secondary-text">
         <div className="w-full max-w-md space-y-1.5">
           <div className="flex flex-wrap justify-between gap-1">
-            <span>{text.buy} {number(m.buyVolume, 6)} BTC</span>
-            <span>{text.sell} {number(m.sellVolume, 6)} BTC</span>
+            <span>{text.buy} {formatQuantity(m.buyVolume)} BTC</span>
+            <span>{text.sell} {formatQuantity(m.sellVolume)} BTC</span>
           </div>
           <div aria-hidden="true" className="flex h-1 overflow-hidden rounded-full bg-border">
             <span className="bg-current text-price-up" style={{ width: `${100 * m.buyVolume / total}%` }} />
@@ -64,7 +64,7 @@ function ReplayStats({ data, text }: { data: Snapshot; text: LabText }) {
           </div>
           <span className="block">{text.quotedTicks} {m.quotedTicks}/{latest.stats.accepted} · {text.filters} {latest.stats.late + latest.stats.duplicate}</span>
         </div>
-        <span>{fill ? `${text.lastFill} · ${utc(fill.time, true)} UTC · ${text[fill.side]} ${number(fill.quantity, 6)} @ ${price(fill.price)}` : text.noTrades}</span>
+        <span>{fill ? `${text.lastFill} · ${utc(fill.time, true)} UTC · ${text[fill.side]} ${formatQuantity(fill.quantity)} @ ${price(fill.price)}` : text.noTrades}</span>
       </div>
       {fills.length > 0 && (
         <details>

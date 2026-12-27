@@ -4,12 +4,12 @@ import { quantApi } from '../../../api/quant';
 import type { LabText } from '../../../locales/quantLab';
 import type { DepthView, PriceLevel, Sweep } from '../../../types/quant';
 import { Button, Card, Input } from '../../common';
-import { number, pct, price, tone, utc } from './format';
+import { formatQuantity, number, pct, price, tone, utc } from './format';
 
 interface Props { text: LabText; symbol: string; source: string }
 
 function size(value: number) {
-  return number(value, value > 0 && value < 0.0001 ? 8 : 4);
+  return formatQuantity(value, 4);
 }
 
 function QuantityCell({ level, scale, bid }: { level?: PriceLevel; scale: number; bid: boolean }) {

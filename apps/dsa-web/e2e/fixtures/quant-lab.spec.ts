@@ -51,8 +51,8 @@ for (const [language, theme, width] of [['zh', 'dark', 1440], ['en', 'light', 39
     let tapeReads = 0;
     const delays: number[] = [];
     const prints = Array.from({ length: 35 }, (_, i) => ({
-      symbol: 'BTC-USD', source: 'coinbase', price: 74000 + i * 5, size: 0.02,
-      trade_id: String(i + 1), event_time: new Date(Date.UTC(2025, 0, 1, 0, 0, i)).toISOString(), side: 'buy',
+      symbol: 'BTC-USD', source: 'coinbase', price: 74000 + i * 5, size: i === 34 ? 4e-8 : 0.02,
+      trade_id: String(i + 1), event_time: new Date(Date.UTC(2025, 0, 1, 0, 0, i)).toISOString(), side: i === 34 ? 'sell' : 'buy',
     }));
     await page.route('**/api/v1/**', route => {
       const path = new URL(route.request().url()).pathname;
@@ -94,8 +94,8 @@ for (const [language, theme, width] of [['zh', 'dark', 1440], ['en', 'light', 39
         expect(plan.costs.allocation_pct).toBe(20);
         delays.push(plan.latency_ms);
         return route.fulfill({ json: {
-          metrics: { start: prints[0].event_time, end: prints[34].event_time, fees: 20, slippage: 10, buy_volume: 0.7,
-            sell_volume: 0, unknown_volume: 0, quoted_ticks: 0, net_return_pct: -0.03, max_drawdown_pct: -0.03 },
+          metrics: { start: prints[0].event_time, end: prints[34].event_time, fees: 20, slippage: 10, buy_volume: 0.68,
+            sell_volume: 4e-8, unknown_volume: 0, quoted_ticks: 0, net_return_pct: -0.03, max_drawdown_pct: -0.03 },
           latest: { equity: 99970, stats: { accepted: 35, gaps: 1, duplicate: 0, late: 0 } },
           fills: [{ side: 'buy', time: prints[30].event_time, quantity: 0.27, price: 74187, fee: 20, realized_pnl: null, reason: 'signal', timing: 'tick' }],
         } });
@@ -158,7 +158,8 @@ for (const [language, theme, width] of [['zh', 'dark', 1440], ['en', 'light', 39
     await page.getByRole('button', { name: zh ? '逐笔回放' : 'Replay trades', exact: true }).click();
     await page.getByRole('button', { name: /读取近期成交|Fetch recent trades/ }).click();
     const trades = page.getByRole('region', { name: zh ? '逐笔历史样本' : 'Historical trade sample' });
-    await expect(trades).toContainText('0.700000 BTC');
+    await expect(trades).toContainText('0.680000 BTC');
+    await expect(trades).toContainText('0.00000004 BTC');
     await expect(trades).toContainText('74,187.00');
     await page.getByLabel(zh ? '模拟延迟 · ms' : 'Latency · ms').fill('300');
     await page.getByRole('button', { name: zh ? '原样本复算' : 'Replay same sample' }).click();

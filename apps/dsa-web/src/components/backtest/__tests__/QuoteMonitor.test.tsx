@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { quantApi } from '../../../api/quant';
 import { QUANT_TEXT } from '../../../locales/quantLab';
 import type { MarketQuote } from '../../../types/quant';
+import { formatQuantity } from '../quant/format';
+import { MarketTape } from '../quant/MarketTape';
 import { QuoteMonitor } from '../quant/QuoteMonitor';
 
-vi.mock('../../../api/quant', () => ({ quantApi: { quote: vi.fn() } }));
+vi.mock('../../../api/quant', () => ({ quantApi: { quote: vi.fn(), stream: vi.fn() } }));
 const read = vi.mocked(quantApi.quote);
 const text = QUANT_TEXT.en;
 
@@ -31,6 +33,36 @@ async function start() {
   expect(read).toHaveBeenCalledTimes(1);
   expect(read).toHaveBeenCalledWith('AAPL', 'equities', expect.any(AbortSignal));
 }
+
+it('keeps satoshis, zero and unavailable quantities distinct', () => {
+  expect(formatQuantity(1e-8)).toBe('0.00000001');
+  expect(formatQuantity(0.10000004, 4)).toBe('0.10000004');
+  expect(formatQuantity(0.7)).toBe('0.700000');
+  expect(formatQuantity(1e-10)).toBe('<0.00000001');
+  expect(formatQuantity(0)).toBe('0.000000');
+  expect(formatQuantity(null)).toBe('—');
+  expect(formatQuantity(NaN)).toBe('—');
+});
+
+it('displays a four-satoshi live print and clears it on disconnect', () => {
+  const stream = Object.assign(new EventTarget(), { close: vi.fn() });
+  vi.mocked(quantApi.stream).mockReturnValueOnce(stream as unknown as EventSource);
+  const { unmount } = render(<MarketTape text={text} symbol="BTC-USD" source="coinbase" tradeLimit={300} canStream />);
+  fireEvent.click(screen.getByRole('button', { name: text.start }));
+  const data = JSON.stringify({
+    tick: { source: 'coinbase', event_time: '2025-01-01T00:00:10Z', price: 74000, size: 4e-8, side: 'buy' },
+    signal: 'warmup', imbalance: null, return_bps: 0, vwap: 74000, equity: 100000, lag_ms: 20,
+    stats: { accepted: 1, duplicate: 0, late: 0, stale: 0, gaps: 0, blocked: 0 },
+  });
+  const print = () => act(() => { stream.dispatchEvent(new MessageEvent('tick', { data })); });
+  print();
+  expect(screen.getByText('2025-01-01 00:00:10 UTC · 0.00000004 BTC')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: text.disconnect }));
+  expect(stream.close).toHaveBeenCalledTimes(1);
+  print();
+  expect(screen.queryByText(/0\.00000004 BTC/)).not.toBeInTheDocument();
+  unmount();
+});
 
 describe('On-demand quotes', () => {
   beforeEach(() => {

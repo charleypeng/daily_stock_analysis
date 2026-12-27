@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { CandlestickChart, ChartNoAxesCombined } from 'lucide-react';
 import type { QuantStudy } from '../../../types/quant';
 import type { LabText } from '../../../locales/quantLab';
-import { number, pct, price, tone, utc } from './format';
+import { formatQuantity, number, pct, price, tone, utc } from './format';
 
 const color = 'hsl(var(--primary))';
 const faint = 'hsl(var(--border))';
@@ -60,7 +60,8 @@ export function StudyChart({ study, text }: { study: QuantStudy; text: LabText }
   const line = (key: 'equity' | 'benchmark') => curve.map((p, i) => `${i ? 'L' : 'M'}${x(i)} ${y(p[key])}`).join(' ');
   const rows = candles ? [
     [text.open, price(bar.open)], [text.high, price(bar.high)], [text.low, price(bar.low)],
-    [text.closed, price(bar.close)], [text.volume, number(bar.volume, history.instrument.kind === 'spot' ? 3 : 0)],
+    [text.closed, price(bar.close)],
+    [text.volume, history.instrument.kind === 'spot' ? formatQuantity(bar.volume, 3) : number(bar.volume, 0)],
   ] : [
     [text.curve, number(point.equity)], [text.benchmark, number(point.benchmark)], [text.currentDrawdown, pct(point.drawdownPct)],
   ];

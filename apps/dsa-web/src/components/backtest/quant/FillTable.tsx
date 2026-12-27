@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { LabText } from '../../../locales/quantLab';
 import type { PaperFill } from '../../../types/quant';
 import { Button } from '../../common';
-import { number, price, tone, utc } from './format';
+import { formatQuantity, number, price, tone, utc } from './format';
 import { ResultTable } from './ResultTable';
 
 export function FillTable({ fills, text }: { fills: PaperFill[]; text: LabText }) {
@@ -22,7 +22,7 @@ export function FillTable({ fills, text }: { fills: PaperFill[]; text: LabText }
               id: `${fill.time}-${i}`,
               cells: [
                 `${fill.timing === 'tick' ? fill.time.replace('T', ' ').replace(/Z$/, '') : utc(fill.time)} UTC`,
-                <span className={tone(fill.side === 'buy' ? 1 : -1)}>{text[fill.side]} {number(fill.quantity, 5)}</span>,
+                <span className={tone(fill.side === 'buy' ? 1 : -1)}>{text[fill.side]} {formatQuantity(fill.quantity, 5)}</span>,
                 price(fill.price), number(fill.fee),
                 <span className={tone(fill.realizedPnl)}>{number(fill.realizedPnl)}</span>,
                 <span>{fill.reason === 'drawdown' ? text.drawdownStop : text[fill.reason]} {fill.timing === 'intrabar' && <span className="text-xs text-muted-text">{text.intrabar}</span>}</span>,

@@ -3,6 +3,12 @@ export function number(value: number | null | undefined, digits = 2) {
   return value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
+export function formatQuantity(value: number | null | undefined, minDigits = 6) {
+  if (value == null || !Number.isFinite(value)) return '—';
+  if (value > 0 && value < 1e-8) return '<0.00000001';
+  return value.toLocaleString('en-US', { minimumFractionDigits: minDigits, maximumFractionDigits: 8 });
+}
+
 export function price(value: number) {
   return number(value, value < 0.01 ? 8 : value < 1 ? 5 : value < 10 ? 3 : 2);
 }

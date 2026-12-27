@@ -5,7 +5,7 @@ import { quantApi } from '../../../api/quant';
 import type { LabText } from '../../../locales/quantLab';
 import type { MarketQuote } from '../../../types/quant';
 import { Button } from '../../common';
-import { number, pct, price, tone, utc } from './format';
+import { formatQuantity, number, pct, price, tone, utc } from './format';
 
 interface Props {
   symbol: string;
@@ -83,7 +83,7 @@ function QuoteSnapshot({ symbol, provider, text }: Props) {
         </span>}
         {view.bid != null && view.ask != null && <span>{text.bid} {price(view.bid)} · {text.ask} {price(view.ask)}</span>}
         {view.volume != null && view.volumeWindow && <span className="text-secondary-text">
-          {view.volumeWindow === '24h' ? '24h' : text.session} {text.volume} {number(view.volume, view.instrument.kind === 'spot' ? 2 : 0)}
+          {view.volumeWindow === '24h' ? '24h' : text.session} {text.volume} {view.instrument.kind === 'spot' ? formatQuantity(view.volume, 2) : number(view.volume, 0)}
           {' '}{view.instrument.kind === 'spot' ? 'BTC' : text.shares}
         </span>}
       </div>
