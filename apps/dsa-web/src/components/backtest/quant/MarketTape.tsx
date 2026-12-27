@@ -6,7 +6,7 @@ import type { LabText } from '../../../locales/quantLab';
 import type { LiveTick, PaperFill } from '../../../types/quant';
 import { Button, Card } from '../../common';
 import { TickPlayback } from './TickPlayback';
-import { number, pct, price, tone, utc } from './format';
+import { formatQuantity, number, pct, price, tone, utc } from './format';
 
 interface Props {
   symbol: string;
@@ -105,8 +105,8 @@ export function MarketTape({ symbol, source, text, canStream, tradeLimit }: Prop
         </div>)}
       </dl>}
       {view && status === 'online' && <div className="mb-2 flex flex-wrap gap-x-5 text-xs tabular-nums text-secondary-text">
-        <span>{utc(view.tick.eventTime, true)} UTC · {number(view.tick.size, 6)} BTC</span>
-        {lastFill && <span>{text.lastFill} · {text[lastFill.side]} {number(lastFill.quantity, 6)} @ {price(lastFill.price)}</span>}
+        <span>{utc(view.tick.eventTime, true)} UTC · {formatQuantity(view.tick.size)} BTC</span>
+        {lastFill && <span>{text.lastFill} · {text[lastFill.side]} {formatQuantity(lastFill.quantity)} @ {price(lastFill.price)}</span>}
       </div>}
       {history ? <TickPlayback text={text} symbol={symbol} source={source} limit={tradeLimit} />
         : <p className="mt-2 text-xs leading-5 text-secondary-text">{text.liveHint}</p>}
