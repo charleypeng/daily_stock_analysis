@@ -11,8 +11,8 @@ import pandas as pd
 import requests
 
 from src.services.stock_list_parser import ParseStatus, parse_analysis_target
-from .base import BaseFetcher, DataFetchError, STANDARD_COLUMNS, _is_etf_code
-from .realtime_types import RealtimeSource, UnifiedRealtimeQuote, safe_float, safe_int
+from .base import BaseFetcher, DataFetchError, STANDARD_COLUMNS, _is_etf_code, cn_lots_to_shares
+from .realtime_types import RealtimeSource, UnifiedRealtimeQuote, safe_float
 
 _ADJUSTMENTS = {"none": "1", "forward": "2", "backward": "3"}
 
@@ -114,7 +114,7 @@ class TickPlusFetcher(BaseFetcher):
         result["date"] = pd.to_datetime(result["date"], errors="coerce", format="mixed").dt.strftime("%Y-%m-%d")
         for field in ("open", "close", "high", "low", "volume", "amount", "pc"):
             result[field] = pd.to_numeric(result[field], errors="coerce").replace([math.inf, -math.inf], float("nan"))
-        result["volume"] *= 100  # Provider lots -> project shares (A-shares and ETFs).
+        result["volume"] = cn_lots_to_shares(result["volume"])
         result["pct_chg"] = (result["close"] / result["pc"].where(result["pc"] > 0) - 1) * 100
         result["code"] = code
         result = result.dropna(subset=["date", "open", "close", "high", "low", "volume"])
@@ -149,7 +149,7 @@ class TickPlusFetcher(BaseFetcher):
             change_pct=(price / previous - 1) * 100 if previous and previous > 0 else None,
             open_price=number("o", "open"), high=number("h", "high"),
             low=number("l", "low"), amount=number("a", "cje"),
-            volume=safe_int(volume * 100) if volume is not None and volume >= 0 else None,
+            volume=cn_lots_to_shares(volume),
             provider_timestamp=provider_timestamp,
         )
         if factor:

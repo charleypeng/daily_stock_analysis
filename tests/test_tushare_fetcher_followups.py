@@ -172,7 +172,7 @@ class TestTushareFetcherFollowUps(unittest.TestCase):
                     "name": "平安银行",
                     "price": "10.94",
                     "pre_close": "10.88",
-                    "volume": "1000",
+                    "volume": "1057",
                     "amount": "2000",
                     "high": "11.00",
                     "low": "10.80",
@@ -186,6 +186,7 @@ class TestTushareFetcherFollowUps(unittest.TestCase):
         self.assertIsNotNone(quote)
         self.assertEqual(quote.code, "000001")
         self.assertEqual(quote.name, "平安银行")
+        self.assertEqual(quote.volume, 1057)  # Legacy Sina quote already reports shares.
         tushare_module.get_realtime_quotes.assert_called_once_with("000001")
 
     @patch.dict(sys.modules, {"tushare": MagicMock()})

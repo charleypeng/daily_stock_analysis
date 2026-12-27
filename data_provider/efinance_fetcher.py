@@ -60,6 +60,8 @@ from .base import (
     DataFetchError,
     RateLimitError,
     STANDARD_COLUMNS,
+    cn_lots_to_shares,
+    eastmoney_cn_history,
     is_bse_code,
     is_st_stock,
     is_kc_cy_stock,
@@ -484,7 +486,7 @@ class EfinanceFetcher(BaseFetcher):
                     f"range={beg_date}~{end_date_fmt}, elapsed={api_elapsed:.2f}s"
                 )
             
-            return df
+            return eastmoney_cn_history(df)
             
         except Exception as e:
             api_elapsed = time.time() - api_start
@@ -585,7 +587,7 @@ class EfinanceFetcher(BaseFetcher):
                     f"range={beg_date}~{end_date_fmt}, elapsed={api_elapsed:.2f}s"
                 )
 
-            return df
+            return eastmoney_cn_history(df)
 
         except Exception as e:
             api_elapsed = time.time() - api_start
@@ -820,7 +822,7 @@ class EfinanceFetcher(BaseFetcher):
                 price=safe_float(row.get(price_col)),
                 change_pct=safe_float(row.get(pct_col)),
                 change_amount=safe_float(row.get(chg_col)),
-                volume=safe_int(row.get(vol_col)),
+                volume=cn_lots_to_shares(row.get(vol_col)) if vol_col == '成交量' else safe_int(row.get(vol_col)),
                 amount=safe_float(row.get(amt_col)),
                 turnover_rate=safe_float(row.get(turn_col)),
                 amplitude=safe_float(row.get(amp_col)),
@@ -1017,7 +1019,7 @@ class EfinanceFetcher(BaseFetcher):
                 price=safe_float(row.get(price_col)),
                 change_pct=safe_float(row.get(pct_col)),
                 change_amount=safe_float(row.get(chg_col)),
-                volume=safe_int(row.get(vol_col)),
+                volume=cn_lots_to_shares(row.get(vol_col)) if vol_col == '成交量' else safe_int(row.get(vol_col)),
                 amount=safe_float(row.get(amt_col)),
                 turnover_rate=safe_float(row.get(turn_col)),
                 amplitude=safe_float(row.get(amp_col)),

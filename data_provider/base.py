@@ -40,7 +40,7 @@ from src.services.run_diagnostics import record_provider_run, record_provider_ru
 from src.services.stock_list_parser import AnalysisTarget, ParseStatus, parse_analysis_target
 from .fundamental_adapter import AkshareFundamentalAdapter
 from .yfinance_fundamental_adapter import YfinanceFundamentalAdapter
-from .realtime_types import CircuitBreaker
+from .realtime_types import CircuitBreaker, safe_float
 
 # 配置日志
 logger = logging.getLogger(__name__)
@@ -57,6 +57,26 @@ _REALTIME_QUOTE_UNSET = object()
 
 # === 标准化列名定义 ===
 STANDARD_COLUMNS = ['date', 'open', 'high', 'low', 'close', 'volume', 'amount', 'pct_chg']
+
+
+def cn_lots_to_shares(lots: Any) -> Any:
+    """Normalize a documented mainland stock or ETF lot field, preserving missing data."""
+    if isinstance(lots, pd.Series):
+        shares = pd.to_numeric(lots, errors="coerce").astype("float64") * 100
+        return shares.where(np.isfinite(shares) & (shares >= 0)).round()
+    volume = safe_float(lots)
+    if volume is None or volume < 0:
+        return None
+    # Convert before rounding so an odd lot of 1.15 is 115 shares.
+    shares = volume * 100
+    return round(shares) if np.isfinite(shares) else None
+
+
+def eastmoney_cn_history(frame: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+    """Convert Eastmoney A-share/ETF K-lines before other adapters rename their columns."""
+    if frame is None or "成交量" not in frame:
+        return frame
+    return frame.assign(**{"成交量": cn_lots_to_shares(frame["成交量"])})
 
 
 def unwrap_exception(exc: Exception) -> Exception:
