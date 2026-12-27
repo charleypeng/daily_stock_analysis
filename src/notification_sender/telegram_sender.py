@@ -49,6 +49,19 @@ class TelegramSender:
         """检查 Telegram 配置是否完整"""
         return bool(self._telegram_config['bot_token'] and self._telegram_config['chat_id'])
 
+    def send_plain_reply(self, content: str, *, chat_id: str, timeout_seconds: float) -> bool:
+        """Single attempt, no report formatting, inherited group or link preview."""
+        token = self._telegram_config["bot_token"]
+        if not token or not chat_id or not content:
+            return False
+        response = requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": chat_id, "text": content, "link_preview_options": {"is_disabled": True}},
+            timeout=(3, timeout_seconds),
+            allow_redirects=False,
+        )
+        return response.status_code == 200 and response.json().get("ok") is True
+
     def send_to_telegram(
         self,
         content: str,

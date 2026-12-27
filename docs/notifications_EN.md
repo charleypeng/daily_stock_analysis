@@ -1,5 +1,7 @@
 # Notification Channels & Routing Baseline
 
+See the [interactive agent gateway](agent-gateway_EN.md) for scoped market queries, screening, positions, ledger approvals and directed notifications through Telegram, WhatsApp, WeChat official accounts, email and machine clients.
+
 This document specifies the P0–P7 notification baseline: supported channels, configuration keys, GitHub Actions mappings, Web settings metadata, CLI diagnostics, Web one-click channel testing, custom Webhook body templates, notification routing, in-process noise controls, per-channel failure isolation on batch reports, first-class `ntfy` / `Gotify` support, WebPush / Apprise evaluation, and deployment guidance across Local, Docker, GitHub Actions, and Desktop.
 
 - **Scope summary**: P0 establishes diagnostics & contract baselines; P1 adds live single-channel Web tests; P2 standardizes body templates; P3 adds `report` / `alert` / `system_error` routing; P4 introduces in-process dedup/cooldown/quiet hours/severity filtering; P5 strengthens test redaction and per-channel batch failure isolation; P6-A adds `ntfy`; P6-C adds `Gotify`; P6-D evaluates WebPush / Apprise without adding dependencies; P7 automates the Actions env mapping check without adding runtime dependencies, per-URL templates, cross-process persistence, daily digests, or retry loops.
