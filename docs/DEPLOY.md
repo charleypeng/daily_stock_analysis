@@ -394,22 +394,34 @@ deploy:
 
 ---
 
-## 🔄 快速迁移
+## 🔄 快速迁移、备份与灾难恢复
 
-从一台服务器迁移到另一台：
+### 在线快照与核验
+
+在挂载 SQLite 文件的主机上，从与部署版本匹配的源码目录运行 `scripts/stock_backup.py`。只需 Python 标准库。脚本不读取 `.env`。请显式设置 `DB` 为实际 `DATABASE_PATH`，`BACKUP_ROOT` 为仓库外已存在的受限加密卷，`RESTORE_ROOT` 为独立演练目录的父目录。下列目录变量仅用于本次 shell，不是应用配置。
 
 ```bash
-# 源服务器：打包
-cd /opt/stock-analyzer
-tar -czvf stock-analyzer-backup.tar.gz .env data/ logs/ reports/
-
-# 目标服务器：部署
-mkdir -p /opt/stock-analyzer
-cd /opt/stock-analyzer
-git clone <your-repo-url> .
-tar -xzvf stock-analyzer-backup.tar.gz
-docker-compose -f ./docker/docker-compose.yml up -d
+umask 077
+: "${DB:?set DB}" "${BACKUP_ROOT:?set BACKUP_ROOT}" "${RESTORE_ROOT:?set RESTORE_ROOT}"
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+snap="$BACKUP_ROOT/$stamp"
+python scripts/stock_backup.py create --db "$DB" --output "$snap"
+# 将创建回执中的 manifest_sha256 存入独立可信记录，核验时从该记录设置 DIGEST
+python scripts/stock_backup.py verify --snapshot "$snap" --manifest-sha256 "${DIGEST:?set DIGEST}" --max-age-hours 24
+python scripts/stock_backup.py restore --snapshot "$snap" --manifest-sha256 "$DIGEST" --output "$RESTORE_ROOT/$stamp"
 ```
+
+- 使用 [SQLite 在线备份](https://sqlite.org/backup.html)捕获已提交数据，包含 WAL、交易流水、成本、历史分析、会话、账本版本表与触发器。不要直接复制运行中单个主文件。复制超时默认 120 秒，可用 `--timeout` 调整。若持续有写入导致超时，暂停写入再试。
+- 仅在指定的新目录生成 `stock_analysis.db` 和最后发布的 `manifest.json`。目录在 POSIX 上使用 0700，文件使用 0600。其他平台请预先设置访问控制。校验文件长度、SHA-256、[数据库完整性与外键](https://www.sqlite.org/pragma.html#pragma_integrity_check)、应用表行数和版本。失败返回非零退出码。未完成目录不能用于恢复。回执包括 UTC 起止时间、耗时、大小、摘要与关键表行数，应视为敏感信息。时效从备份开始时间计算，确保设备时钟同步。
+- 快照本身未加密。摘要只检出变化，抵御篡改依赖单独保存的可信回执。把业务数据加密后再转移到异地或不可变存储，不要上传公开仓库、日志或 Actions 产物。版本、策略代码和自定义配置另行留档。`.env`、外部密钥、管理员凭据、会话密钥、OAuth 缓存、日志、报告文件与外部记忆服务均不在快照内。凭据用独立密钥库管理。报告与外部记忆按各自的备份策略恢复。
+- 建议目标为日常 RPO 24 小时、RTO 60 分钟。交易密集期间将快照间隔缩短到一小时并在升级、大批导入前额外备份。由现有调度系统调用，独立监测作业退出码、最近成功时间和剩余空间。保留 7 份日备、4 份周备、3 份月备，至少三份副本、两种介质、一份离线异地。每月在新目录恢复演练，记录实际耗时。脚本不创建定时任务、不清理旧备份。
+
+### 故障切换与回退
+
+1. 先隔离故障实例，暂停所有调度、应用写入、导入、通知、Agent 和外部回调。保留原卷和运行版本的只读副本。选择事故前可验证的快照，检查恢复点和允许的数据缺口。
+2. 用 `restore` 写全新目录。它不会覆盖当前数据库或自动启动服务。使用相同版本在禁止外发的隔离环境核对 `/health`、历史记录、交易笔数、持仓数量和成本。检查最近交易日的流水及待处理任务。不要把旧库的 `-wal`、`-shm` 或会话密钥带入恢复目录。对外开放前重建管理员凭据并验证登录。
+3. 停止全部写者后让 `DATABASE_PATH` 指向新库。默认 Compose 在主机绑定 `data/`，应切换整个独立数据卷并校正容器访问权限，避免混入原卷的日志文件。桌面端先退出应用。GitHub Actions 的临时工作区不能作为持久化备份库。非 SQLite 存储请使用对应数据库的原生一致性备份工具。
+4. 对齐券商、原始成交凭证、外部消息 ID 和外部记忆，人工补核恢复点以后的差异，舍弃旧确认，避免重复写入或发送。先只读验证，再按顺序启用一个写者和调度，最后开放外部回调。若验收失败，停写并切回原版本与保留的原卷。若新库已有写入，先导出并核对差异再切换。
 
 ---
 
