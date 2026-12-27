@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from data_provider.market_feed import Contract, FeedUnavailable, Instant, Interval, Source, instrument
+from data_provider.market_feed import Contract, FeedUnavailable, Instant, Interval, PriceAdjustment, Source, instrument
 from src.core.quant_lab import TEST_BARS, TRAIN_BARS, Decision, Performance, ResearchPlan, Study, research
 from src.services.market_feed_service import MarketFeedService
 
@@ -44,6 +44,7 @@ class ScreenRequest(ResearchRequest):
 class Selection(Contract):
     symbol: str
     source: str
+    price_adjustment: PriceAdjustment
     holdout_start: Instant
     latest: Decision
     holdout: Performance
@@ -91,6 +92,7 @@ class QuantService:
                     Selection(
                         symbol=symbol,
                         source=study.history.source,
+                        price_adjustment=study.history.price_adjustment,
                         holdout_start=study.holdout_start,
                         latest=study.latest,
                         holdout=selected.holdout,

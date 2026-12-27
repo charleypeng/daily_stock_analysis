@@ -147,3 +147,49 @@ def test_pinned_outage_ends_after_bounded_attempts():
         assert not hub.rooms
 
     asyncio.run(run())
+
+
+def test_lagging_subscriber_cannot_keep_an_exhausted_room_alive():
+    async def scenario():
+        cb = Coinbase()
+        start = asyncio.Event()
+        now = NOW
+        connections = []
+
+        async def trades(_):
+            nonlocal now
+            connections.append(True)
+            await start.wait()
+            for i in range(130):
+                now = NOW + timedelta(seconds=i)
+                yield event(i, price=100, ms=i * 1000)
+            await asyncio.Event().wait()
+
+        cb.trades = trades
+        hub = TickHub(MarketFeedService([cb]), clock=lambda: now)
+        plan = TickPlan(bucket_seconds=1)
+        async with aclosing(hub.events("BTC", "auto", plan)) as slow:
+            assert (await anext(slow))[0] == "session"
+            async with aclosing(hub.events("BTC-USD", "auto", plan)) as joined:
+                name, data = await anext(joined)
+                assert name == "session" and data["joined"] and data["source"] == "coinbase"
+                assert len(hub.rooms) == 1
+            # One emitted view per second fills the bounded queue. The client has
+            # not read its terminal event yet when the next subscriber arrives.
+            old = next(iter(hub.rooms.values()))
+            start.set()
+            await asyncio.shield(old.task)
+            assert not hub.rooms
+            start.clear()
+            async with aclosing(hub.events("BTC", "auto", plan)) as fresh:
+                name, data = await anext(fresh)
+                assert name == "session" and "joined" not in data
+                assert await anext(slow) == ("end", {"reason": "slow_consumer"})
+                await slow.aclose()
+                assert len(hub.rooms) == 1
+                start.set()
+                assert (await anext(fresh))[0] == "tick"
+                assert len(connections) == 2
+        assert not hub.rooms
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=3))

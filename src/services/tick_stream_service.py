@@ -16,8 +16,18 @@ from src.services.market_feed_service import MarketFeedService
 class _Room:
     clients: set[asyncio.Queue] = field(default_factory=set)
     task: asyncio.Task | None = None
+    boundary: tuple[str, dict] | None = None
+
+    def subscribe(self, queue):
+        # Joiners need the venue and paper plan even when the producer already started.
+        if self.boundary:
+            event, data = self.boundary
+            queue.put_nowait((event, {**data, "joined": True}))
+        self.clients.add(queue)
 
     def emit(self, name: str, data: dict):
+        if name in {"session", "reconnecting"}:
+            self.boundary = name, data
         for queue in list(self.clients):
             if queue.full():
                 # Never silently discard fills or leave an unbounded producer running.
@@ -45,9 +55,9 @@ class TickHub:
             return
         room = self.rooms.setdefault(key, _Room())
         queue = asyncio.Queue(maxsize=128)
-        room.clients.add(queue)
+        room.subscribe(queue)
         if room.task is None:
-            room.task = asyncio.create_task(self._run(room, asset, feeds, plan))
+            room.task = asyncio.create_task(self._run(room, key, feeds))
         try:
             while True:
                 try:
@@ -65,7 +75,8 @@ class TickHub:
                 room.task.cancel()
                 await asyncio.gather(room.task, return_exceptions=True)
 
-    async def _run(self, room, asset, feeds, plan):
+    async def _run(self, room, key, feeds):
+        asset, _, plan = key
         try:
             for attempt in range(6):
                 if not room.clients:
@@ -105,4 +116,8 @@ class TickHub:
                 except (FeedUnavailable, StopAsyncIteration, asyncio.TimeoutError):
                     continue
         finally:
+            # Detach before clients drain the terminal event. A new subscriber
+            # must start a producer even if an old consumer is still blocked.
+            if self.rooms.get(key) is room:
+                self.rooms.pop(key)
             room.emit("end", {"reason": "feed_unavailable"})

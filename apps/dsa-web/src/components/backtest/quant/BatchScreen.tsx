@@ -65,7 +65,7 @@ export function BatchScreen({ text, input, disabled, open }: Props) {
                   onClick={() => open(row.symbol)}>
                   {i + 1}. {row.symbol}<ArrowUpRight size={13} />
                 </button>
-                <span className="text-secondary-text">{row.source} · {text[row.latest.target]}</span>
+                <span className="break-words text-secondary-text">{row.source} · {text.adjustment[row.priceAdjustment]} · {text[row.latest.target]}</span>
               </div>
               <div>
                 <div className="text-secondary-text">{text.holdoutWindow} · UTC</div>

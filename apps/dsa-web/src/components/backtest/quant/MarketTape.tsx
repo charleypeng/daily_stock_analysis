@@ -1,20 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import { Radio, Square } from 'lucide-react';
+import { History, Radio, Square } from 'lucide-react';
 import { quantApi } from '../../../api/quant';
 import { toCamelCase } from '../../../api/utils';
 import type { LabText } from '../../../locales/quantLab';
 import type { LiveTick, PaperFill } from '../../../types/quant';
 import { Button, Card } from '../../common';
+import { TickPlayback } from './TickPlayback';
 import { number, pct, price, tone, utc } from './format';
 
 interface Props {
   symbol: string;
   source: string;
+  tradeLimit: number;
+  canStream: boolean;
   text: LabText;
 }
 type Status = 'connecting' | 'online' | 'reconnecting' | 'offline' | 'delayed';
 
-export function MarketTape({ symbol, source, text }: Props) {
+export function MarketTape({ symbol, source, text, canStream, tradeLimit }: Props) {
+  const [history, setHistory] = useState(!canStream);
   const [status, setStatus] = useState<Status>('offline');
   const [view, setView] = useState<LiveTick>();
   const [lastFill, setLastFill] = useState<PaperFill>();
@@ -65,18 +69,27 @@ export function MarketTape({ symbol, source, text }: Props) {
   }
 
   return (
-    <Card padding="sm">
+    <Card padding="sm" className="min-w-0 scroll-mt-16">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Radio size={16} className={status === 'online' ? 'text-primary' : 'text-muted-text'} />
           <h3 className="text-sm font-semibold">{text.live}</h3>
           <span className="text-xs text-secondary-text">{source} · {symbol}</span>
-          <span role="status" aria-label={text.liveStatus} className="text-xs font-medium text-primary">{text[status]}</span>
+          {!history && <span role="status" aria-label={text.liveStatus} className="text-xs font-medium text-primary">{text[status]}</span>}
         </div>
-        <Button size="sm" variant="secondary" onClick={status === 'offline' ? connect : disconnect}>
-          {status === 'offline' ? <Radio size={14} /> : <Square size={12} />}
-          {status === 'offline' ? text.start : text.disconnect}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {tradeLimit > 0 && canStream && status === 'offline' && (
+            <Button size="sm" variant="secondary" aria-expanded={history} onClick={() => setHistory(!history)}>
+              <History size={14} />{history ? text.exitSample : text.tickPlayback}
+            </Button>
+          )}
+          {!history && canStream && (
+            <Button size="sm" variant="secondary" onClick={status === 'offline' ? connect : disconnect}>
+              {status === 'offline' ? <Radio size={14} /> : <Square size={12} />}
+              {status === 'offline' ? text.start : text.disconnect}
+            </Button>
+          )}
+        </div>
       </div>
       {view && status === 'online' && <dl className="my-3 grid grid-cols-2 gap-3 border-y border-border py-3 tabular-nums sm:grid-cols-4 xl:grid-cols-8">
         {[
@@ -95,7 +108,8 @@ export function MarketTape({ symbol, source, text }: Props) {
         <span>{utc(view.tick.eventTime, true)} UTC · {number(view.tick.size, 6)} BTC</span>
         {lastFill && <span>{text.lastFill} · {text[lastFill.side]} {number(lastFill.quantity, 6)} @ {price(lastFill.price)}</span>}
       </div>}
-      <p className="mt-2 text-xs leading-5 text-secondary-text">{text.liveHint}</p>
+      {history ? <TickPlayback text={text} symbol={symbol} source={source} limit={tradeLimit} />
+        : <p className="mt-2 text-xs leading-5 text-secondary-text">{text.liveHint}</p>}
     </Card>
   );
 }

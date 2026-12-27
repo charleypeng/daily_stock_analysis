@@ -166,13 +166,14 @@ def _simulate(bars: tuple[Bar, ...], targets: list[bool], start: int, end: int, 
         # Do not use high, low, close or final volume when deciding at the open.
         gap_stop = book.quantity > 0 and bar.open <= book.stop_price
         target = targets[i - 1]
-        if not book.quantity and bars[i - 1].volume == 0:
-            target = False
-        fill = book.target(
-            target and not gap_stop, bar.open, bar.start, timing="open", reason="stop" if gap_stop else "signal"
-        )
-        if fill:
-            run.fills.append(fill)
+        # Zero volume blocks entry. It is not a flat signal that can rearm a stopped strategy.
+        blocked_entry = target and not book.quantity and bars[i - 1].volume == 0
+        if not blocked_entry:
+            fill = book.target(
+                target and not gap_stop, bar.open, bar.start, timing="open", reason="stop" if gap_stop else "signal"
+            )
+            if fill:
+                run.fills.append(fill)
         if book.quantity:
             run.exposed += 1
             if bar.low <= book.stop_price:
@@ -237,7 +238,7 @@ def _performance(run, frequency, days):
 
 
 def _walk_forward(bars, signals, start, costs):
-    """Select on trailing net return plus (negative) drawdown. Freeze for 20 fills."""
+    """Select on trailing net return plus (negative) drawdown. Freeze for 20 bars."""
     targets = [False] * len(bars)
     folds = []
     for boundary in range(start, len(bars) + 1, TEST_BARS):

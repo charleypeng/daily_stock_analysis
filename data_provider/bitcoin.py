@@ -24,13 +24,21 @@ from data_provider.market_feed import (
     PriceLevel,
     Quote,
     Tick,
+    TradeTape,
     utc_now,
 )
 
 
 def _spec(name: str, limit: int) -> FeedSpec:
     return FeedSpec(
-        id=name, kind="spot", intervals=tuple(SECONDS), max_bars=limit, streaming=True, depth=True, requires_key=False
+        id=name,
+        kind="spot",
+        intervals=tuple(SECONDS),
+        max_bars=limit,
+        streaming=True,
+        depth=True,
+        max_trades=1000,
+        requires_key=False,
     )
 
 
@@ -75,6 +83,54 @@ class BitcoinFeed:
             return response.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise FeedUnavailable("Exchange request failed") from exc
+
+    def _recent(self, limit: int):
+        raise NotImplementedError
+
+    def recent_trades(self, asset: Instrument, limit: int) -> TradeTape:
+        self._validate(asset)
+        if not 1 <= limit <= self.spec.max_trades:
+            raise ValueError("Unsupported trade limit")
+        try:
+            resolution, rows = self._recent(limit)
+            # These three venues use numerical trade identifiers. Seconds alone
+            # cannot order simultaneous prints. Preserve their exchange order.
+            ordered = {}
+            for key, stamp, price, size, side in rows:
+                identifier = str(key)
+                if not identifier.isascii() or not identifier.isdecimal() or not int(identifier):
+                    raise ValueError("Invalid trade id")
+                tick = Tick(
+                    symbol=asset.symbol,
+                    source=self.spec.id,
+                    trade_id=identifier,
+                    event_time=stamp,
+                    price=price,
+                    size=size,
+                    side=side,
+                )
+                if tick != ordered.setdefault(identifier, tick):
+                    raise ValueError("Conflicting trade data")
+            ticks = sorted(ordered.values(), key=lambda t: (t.event_time, int(t.trade_id)))[-limit:]
+            now = self.clock()
+            return TradeTape(
+                instrument=asset,
+                source=self.spec.id,
+                fetched_at=now,
+                requested=limit,
+                resolution=resolution,
+                ticks=ticks,
+                quality="current" if (now - ticks[-1].event_time).total_seconds() <= 30 else "stale",
+            )
+        except (
+            KeyError,
+            IndexError,
+            ValueError,
+            TypeError,
+            OverflowError,
+            OSError,
+        ) as exc:
+            raise FeedUnavailable("Invalid trade history") from exc
 
     def _depth(self, levels: int):
         raise NotImplementedError
@@ -150,6 +206,7 @@ class BitcoinFeed:
                 source=self.spec.id,
                 fetched_at=self.clock(),
                 interval=interval,
+                price_adjustment="unadjusted",
                 requested=limit,
                 bars=bars,
                 missing_intervals=missing,
@@ -196,6 +253,24 @@ class Coinbase(BitcoinFeed):
     stream_url = "wss://ws-feed.exchange.coinbase.com"
     subscribe = {"type": "subscribe", "product_ids": [BITCOIN], "channels": ["matches", "heartbeat"]}
 
+    def _recent(self, limit):
+        rows = self._read("/trades", limit=limit)
+        # As on the match channel, side is the resting order.
+        return "us", (
+            (
+                t["trade_id"],
+                t["time"],
+                t["price"],
+                t["size"],
+                self._aggressor(t["side"]),
+            )
+            for t in rows
+        )
+
+    @staticmethod
+    def _aggressor(maker):
+        return {"buy": "sell", "sell": "buy"}[maker]
+
     def _depth(self, levels):
         data = self._read("/book", level=2)
         if data.get("auction_mode"):
@@ -232,7 +307,7 @@ class Coinbase(BitcoinFeed):
                 event_time=message["time"],
                 price=message["price"],
                 size=message["size"],
-                side={"buy": "sell", "sell": "buy"}[message["side"]],
+                side=self._aggressor(message["side"]),
             )
         ]
 
@@ -248,6 +323,19 @@ class Kraken(BitcoinFeed):
         if response["error"]:
             raise FeedUnavailable("Kraken request rejected")
         return response["result"]["XXBTZUSD"]
+
+    def _recent(self, limit):
+        rows = self._result("/Trades", count=limit)
+        return "us", (
+            (
+                t[6],
+                datetime.fromtimestamp(float(t[2]), timezone.utc),
+                t[0],
+                t[1],
+                {"b": "buy", "s": "sell"}[t[3]],
+            )
+            for t in rows
+        )
 
     def _depth(self, levels):
         data = self._result("/Depth", count=levels)
@@ -288,6 +376,20 @@ class Bitstamp(BitcoinFeed):
     endpoint = "https://www.bitstamp.net/api/v2"
     stream_url = "wss://ws.bitstamp.net"
     subscribe = {"event": "bts:subscribe", "data": {"channel": "live_trades_btcusd"}}
+
+    def _recent(self, limit):
+        # Public transactions use whole seconds. Never interpolate subsecond times.
+        rows = self._read("/transactions/btcusd/", time="hour")
+        return "s", (
+            (
+                t["tid"],
+                _time(t["date"]),
+                t["price"],
+                t["amount"],
+                {"0": "buy", "1": "sell"}[str(t["type"])],
+            )
+            for t in rows
+        )
 
     def _depth(self, levels):
         data = self._read("/order_book/btcusd/", group=1)

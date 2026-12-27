@@ -14,6 +14,7 @@ from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, 
 from src.core.trading_calendar import get_market_for_stock
 from src.services.stock_code_utils import normalize_code
 
+PriceAdjustment = Literal["unknown", "unadjusted", "forward", "backward"]
 Interval = Literal["1m", "5m", "15m", "1h", "1d"]
 SECONDS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
 BITCOIN = "BTC-USD"
@@ -140,6 +141,7 @@ class OrderBook(Observation):
 
 class History(Observation):
     interval: Interval
+    price_adjustment: PriceAdjustment = "unknown"
     bars: tuple[Bar, ...] = Field(min_length=1, max_length=1000)
     missing_intervals: int | None = Field(ge=0)
     requested: int = Field(ge=1, le=1000)
@@ -151,6 +153,8 @@ class History(Observation):
         if any(b.start < a.end for a, b in zip(self.bars, self.bars[1:])):
             raise ValueError("Overlapping bars")
         if self.instrument.kind == "spot":
+            if self.price_adjustment not in ("unknown", "unadjusted"):
+                raise ValueError("Spot prices cannot be adjusted for corporate actions")
             seconds = SECONDS[self.interval]
             if any(
                 bar.start.timestamp() % seconds or (bar.end - bar.start).total_seconds() != seconds for bar in self.bars
@@ -184,6 +188,32 @@ class Tick(Contract):
         return self
 
 
+class TradeTape(Observation):
+    """A single venue's bounded snapshot, ordered from oldest trade to newest."""
+
+    requested: int = Field(ge=1, le=1000)
+    resolution: Literal["s", "us"]
+    ticks: tuple[Tick, ...] = Field(min_length=1, max_length=1000)
+
+    @property
+    def event_time(self) -> datetime:
+        return self.ticks[-1].event_time
+
+    @model_validator(mode="after")
+    def validate_tape(self):
+        if len(self.ticks) > self.requested or (self.event_time - self.fetched_at).total_seconds() > 5:
+            raise ValueError("Unexpected trade count or time")
+        if any(t.symbol != self.instrument.symbol or t.source != self.source for t in self.ticks):
+            raise ValueError("Unexpected trade venue or instrument")
+        if any(a.event_time > b.event_time for a, b in zip(self.ticks, self.ticks[1:])):
+            raise ValueError("Trades must be chronological")
+        if len({t.trade_id for t in self.ticks}) != len(self.ticks):
+            raise ValueError("Duplicate trade id")
+        if self.resolution == "s" and any(t.event_time.microsecond for t in self.ticks):
+            raise ValueError("Incorrect timestamp resolution")
+        return self
+
+
 class FeedSpec(Contract):
     id: Source
     kind: Literal["spot", "equity"]
@@ -191,6 +221,7 @@ class FeedSpec(Contract):
     max_bars: int = Field(ge=1, le=1000)
     streaming: bool
     depth: bool = False
+    max_trades: int = Field(default=0, ge=0, le=1000)
     requires_key: bool | None = None
 
 
@@ -210,3 +241,7 @@ class MarketFeed(Protocol):
 
 class DepthFeed(MarketFeed, Protocol):
     def book(self, asset: Instrument, levels: int) -> OrderBook: ...
+
+
+class TradeFeed(MarketFeed, Protocol):
+    def recent_trades(self, asset: Instrument, limit: int) -> TradeTape: ...

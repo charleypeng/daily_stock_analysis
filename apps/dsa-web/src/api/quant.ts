@@ -1,6 +1,6 @@
 import apiClient from './index';
 import { toCamelCase } from './utils';
-import type { DepthView, Feed, MarketNews, QuantStudy, ResearchRun, ResearchSample, ScreenResult, StudyInput } from '../types/quant';
+import type { DepthView, Feed, MarketNews, MarketQuote, QuantStudy, ResearchRun, ResearchSample, ScreenResult, StudyInput, TickReport, TickSample, TradeSnapshot } from '../types/quant';
 import { API_BASE_URL } from '../utils/constants';
 
 const root = '/api/v1/quant';
@@ -24,6 +24,10 @@ export const quantApi = {
   async providers(signal: AbortSignal) {
     return toCamelCase<Feed[]>((await apiClient.get(`${root}/providers`, { signal })).data);
   },
+  async quote(symbol: string, provider: string, signal: AbortSignal) {
+    const response = await apiClient.get(`${root}/quote`, { signal, params: { symbol, provider }, timeout: 20_000 });
+    return toCamelCase<MarketQuote>(response.data);
+  },
   async research(input: StudyInput, signal: AbortSignal) {
     const { symbol, provider, interval, limit } = input;
     const response = await apiClient.post(`${root}/research`, {
@@ -34,6 +38,14 @@ export const quantApi = {
   async replay(sample: ResearchSample, signal: AbortSignal) {
     const response = await apiClient.post(`${root}/research/replay`, sample, { signal, timeout: 60_000 });
     return normalized(response.data);
+  },
+  async trades(symbol: string, provider: string, limit: number, signal: AbortSignal) {
+    const response = await apiClient.get<TradeSnapshot>(`${root}/trades`, { signal, params: { symbol, provider, limit } });
+    return response.data;
+  },
+  async replayTicks(input: TickSample, signal: AbortSignal) {
+    const response = await apiClient.post(`${root}/replay`, input, { signal });
+    return toCamelCase<TickReport>(response.data);
   },
   async depth(symbol: string, provider: string, quantity: number, signal: AbortSignal) {
     const response = await apiClient.get(`${root}/depth`, { signal, params: { symbol, provider, quantity, levels: 10 } });

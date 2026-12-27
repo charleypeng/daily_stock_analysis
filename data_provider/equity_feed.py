@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from math import isfinite
 from typing import AsyncIterator
 
 import pandas as pd
@@ -15,6 +16,7 @@ from data_provider.market_feed import (
     History,
     Instrument,
     Interval,
+    PriceAdjustment,
     Quote,
     Tick,
     utc_now,
@@ -26,6 +28,21 @@ from src.core.trading_calendar import (
     resolve_pattern_closed_through,
 )
 from src.services.stock_code_utils import normalize_code
+
+
+def _adjustment(frame: pd.DataFrame) -> PriceAdjustment:
+    # Only propagate an explicit statement by the provider. No price conversion here.
+    basis = frame.attrs.get("price_adjustment")
+    if basis == "none":
+        return "unadjusted"
+    return basis if basis in ("unadjusted", "forward", "backward") else "unknown"
+
+
+def _marked(row, attrs, field, mark):
+    return any(
+        isinstance(value, str) and value.strip().lower() == mark
+        for value in (getattr(row, field, None), attrs.get(field))
+    )
 
 
 class EquityFeed:
@@ -75,16 +92,41 @@ class EquityFeed:
 
     @staticmethod
     def _completed(frame, market, through, limit):
-        daily = frame.assign(date=pd.to_datetime(frame["date"]).dt.date)
-        daily = daily.loc[daily.date <= through].sort_values("date").tail(limit)
-        if daily.empty or daily.date.duplicated().any():
+        required = {"date", "open", "high", "low", "close"}
+        if not isinstance(frame, pd.DataFrame) or not frame.columns.is_unique or not required.issubset(frame):
+            raise FeedUnavailable("Incomplete daily history")
+        dates = pd.to_datetime(frame["date"])
+        if dates.isna().any() or not pd.api.types.is_datetime64_any_dtype(dates):
+            raise FeedUnavailable("Missing or ambiguous session dates")
+        daily = frame.assign(date=dates.dt.date)
+        completed = daily.loc[daily.date <= through].sort_values("date")
+        daily = completed.tail(limit)
+        if daily.empty or completed.date.duplicated(keep=False).tail(limit).any():
             raise FeedUnavailable("No unambiguous completed sessions")
+
+        # Some adapters provide numeric placeholders for display. They must not
+        # become observed zero volume or an executable open / stop-loss price.
+        attrs = frame.attrs
+        missing = attrs.get("volume_missing_dates") or ()
+        imputed = attrs.get("ohlc_imputed_dates") or ()
         bars = []
         for row in daily.itertuples():
+            day = row.date.isoformat()
+            if attrs.get("ohlc_synthesized") or day in imputed or _marked(row, attrs, "ohlc_provenance", "imputed"):
+                raise FeedUnavailable("Daily ranges contain synthetic prices")
             start, end = get_session_open_close(market, row.date)
             if start is None or end is None:
                 raise FeedUnavailable("Cannot confirm session")
             volume = getattr(row, "volume", None)
+            if (
+                attrs.get("volume_unavailable")
+                or day in missing
+                or _marked(row, attrs, "volume_provenance", "missing")
+                or pd.isna(volume)
+                or not isfinite(float(volume))
+                or float(volume) < 0
+            ):
+                volume = None
             bars.append(
                 Bar(
                     start=start,
@@ -93,7 +135,7 @@ class EquityFeed:
                     high=row.high,
                     low=row.low,
                     close=row.close,
-                    volume=None if pd.isna(volume) else volume,
+                    volume=volume,
                 )
             )
         sessions = get_exchange_sessions_in_range(market, daily.date.iloc[0], daily.date.iloc[-1])
@@ -115,12 +157,13 @@ class EquityFeed:
                 source=source,
                 fetched_at=self.clock(),
                 interval=interval,
+                price_adjustment=_adjustment(frame),
                 requested=limit,
                 bars=bars,
                 missing_intervals=gaps,
                 quality="current" if current else "stale",
             )
-        except (DataFetchError, ValueError, KeyError, OSError) as exc:
+        except (DataFetchError, ValueError, KeyError, OSError, TypeError, OverflowError) as exc:
             raise FeedUnavailable("Equity daily history unavailable") from exc
 
     def trades(self, asset: Instrument) -> AsyncIterator[Tick]:

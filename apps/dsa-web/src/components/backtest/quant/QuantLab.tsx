@@ -205,6 +205,8 @@ export default function QuantLab() {
       </Card>
       {error && <p role="alert" className="rounded-xl border border-danger/30 bg-danger/5 p-4 text-sm text-danger">{text[error]}</p>}
       {study && runResult ? <StudyResults study={study} text={text} imported={!!imported}
+        quoteProvider={study.history.instrument.kind === 'equity' ? input.provider : study.history.source}
+        tradeLimit={imported ? 0 : Math.min(300, providers.find(feed => feed.id === study.history.source)?.maxTrades ?? 0)}
         canStream={!imported && providers.some(feed => feed.streaming && feed.id === study.history.source)}
         canInspectDepth={!imported && providers.some(feed => feed.depth && feed.id === study.history.source)}
         switchStrategy={strategy => {

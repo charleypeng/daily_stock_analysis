@@ -143,6 +143,31 @@ def test_bad_feed_does_not_hide_invalid_data(data):
         Coinbase(get=client(data), clock=clock).history(ASSET, "1m", 10)
 
 
+def test_new_provider_must_match_the_requested_venue_and_series():
+    real = Coinbase(get=client([cb_row(-1), cb_row()]), clock=clock)
+    sample = real.history(ASSET, "1m", 2)
+    candidate = MagicMock()
+    candidate.spec = real.spec.model_copy(update={"id": "new_feed"})
+    service = MarketFeedService([candidate, real])
+
+    for wrong in (sample, sample.model_copy(update={"source": "new_feed", "requested": 100})):
+        candidate.history.return_value = wrong
+        with pytest.raises(FeedUnavailable):
+            service.history("BTC", "1m", 2, "new_feed")
+        assert service.history("BTC", "1m", 2).fallback_from == ("new_feed",)
+
+    candidate.history.return_value = sample.model_copy(update={"source": "new_feed"})
+    with pytest.raises(FeedUnavailable):
+        service.history("BTC", "5m", 2, "new_feed")
+    assert service.history("BTC", "1m", 2).source == "new_feed"
+
+    real.get = client(dict(price=101, bid=99, ask=103, volume=1, time=NOW.isoformat()))
+    candidate.quote.return_value = real.quote(ASSET)
+    with pytest.raises(FeedUnavailable):
+        service.quote("BTC", "new_feed")
+    assert service.quote("BTC").fallback_from == ("new_feed",)
+
+
 def test_failover_never_mixes_venues():
     cb = Coinbase(get=client([cb_row(-2), cb_row()]), clock=clock)
     kr = Kraken(
@@ -244,6 +269,75 @@ def test_equity_calendar_rejects_partial_day_and_retains_missing_volume():
     manager.get_realtime_quote.return_value.code = "MSFT"
     with pytest.raises(FeedUnavailable):
         service.quote("AAPL")
+
+
+def equity_series(frame):
+    manager = MagicMock()
+    manager.get_daily_data.return_value = (frame, "test")
+    return EquityFeed(manager=manager, clock=clock).history(instrument("AAPL"), "1d", 2)
+
+
+@pytest.fixture
+def daily():
+    return pd.DataFrame(
+        dict(date=date, open=99, high=105, low=94, close=102, volume=0)
+        for date in ("2025-02-07", "2025-02-10", "2025-02-11")
+    )
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("none", "unadjusted"),
+        ("unadjusted", "unadjusted"),
+        ("forward", "forward"),
+        ("backward", "backward"),
+        ("unsupported", "unknown"),
+        (None, "unknown"),
+    ],
+)
+def test_equity_retains_adjustment_and_distinguishes_empty_volume(daily, raw, expected):
+    daily.attrs.update(
+        volume_missing_dates=frozenset({"2025-02-10"}),
+        ohlc_imputed_dates={"2025-02-11"},  # an unfinished session is outside the sample
+        price_adjustment=raw,
+    )
+    series = equity_series(daily)
+    assert series.price_adjustment == expected
+    assert [bar.volume for bar in series.bars] == [0, None]
+
+
+def test_equity_missing_volume_at_source_and_row_level(daily):
+    daily["volume_provenance"] = ["missing", "observed", None]
+    assert [bar.volume for bar in equity_series(daily).bars] == [None, 0]
+    daily.attrs["volume_unavailable"] = True
+    assert [bar.volume for bar in equity_series(daily).bars] == [None, None]
+    daily.attrs.clear()
+    daily.attrs["volume_provenance"] = "missing"
+    assert [bar.volume for bar in equity_series(daily).bars] == [None, None]
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [{"ohlc_synthesized": True}, {"ohlc_imputed_dates": {"2025-02-07"}}, {"ohlc_provenance": "imputed"}],
+)
+def test_imputed_ranges_cannot_trigger_stops(daily, attrs):
+    daily.attrs.update(attrs)
+    with pytest.raises(FeedUnavailable):
+        equity_series(daily)
+
+
+def test_partial_or_ambiguous_daily_payload_is_unavailable(daily):
+    for frame in (
+        None,
+        daily.drop(columns="high"),
+        daily.rename(columns={"volume": "open"}),
+        daily.assign(ohlc_provenance=["observed", "imputed", None]),
+        daily.assign(date=["2025-02-10", "2025-02-10", "2025-02-11"]),
+        daily.assign(date=["2025-02-07", "2025-02-10", None]),
+    ):
+        with pytest.raises(FeedUnavailable):
+            equity_series(frame)
 
 
 @pytest.mark.parametrize(

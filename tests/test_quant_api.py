@@ -46,8 +46,14 @@ def test_discovery_and_replay_identical_to_study(client):
     response = client.post("/quant/research", json={"symbol": "BTC"})
     assert response.status_code == 200 and response.json()["latest"]["target"] == "long"
     assert response.json()["history"] == data
+    assert data["price_adjustment"] == "unadjusted"
     offline = client.post("/quant/research/replay", json={"history": data, "plan": {}})
     assert offline.json() == response.json()
+    invalid = {**data, "price_adjustment": "forward"}
+    assert client.post("/quant/research/replay", json={"history": invalid, "plan": {}}).status_code == 422
+    data.pop("price_adjustment")
+    legacy = client.post("/quant/research/replay", json={"history": data, "plan": {}})
+    assert legacy.json()["history"]["price_adjustment"] == "unknown"
     assert len(response.json()["results"]) == 5
     assert response.json()["fills"][0]["reason"] == "signal"
 
@@ -55,6 +61,7 @@ def test_discovery_and_replay_identical_to_study(client):
 def test_screen_discloses_why_symbols_were_excluded(client):
     result = client.post("/quant/screen", json={"symbols": ["BTC", "AAPL"]}).json()
     assert result["ranked"][0]["symbol"] == "BTC-USD"
+    assert result["ranked"][0]["price_adjustment"] == "unadjusted"
     assert result["excluded"] == [{"symbol": "AAPL", "reason": "history"}]
     result = client.post("/quant/screen", json={"symbols": ["BTC"], "target": "flat"}).json()
     assert result["ranked"] == [] and result["excluded"][0]["reason"] == "target"

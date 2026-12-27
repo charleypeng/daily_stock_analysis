@@ -8,6 +8,22 @@ export interface Feed {
   maxBars: number;
   streaming: boolean;
   depth: boolean;
+  maxTrades: number;
+}
+
+export interface MarketQuote {
+  instrument: { symbol: string; kind: Feed['kind']; currency: string };
+  source: string;
+  price: number;
+  bid: number | null;
+  ask: number | null;
+  volume: number | null;
+  volumeWindow: 'session' | '24h' | null;
+  changePct: number | null;
+  changeWindow: 'session' | '24h' | null;
+  quality: 'current' | 'stale' | 'unknown';
+  eventTime: string | null;
+  fetchedAt: string;
 }
 
 export interface StudyInput {
@@ -63,11 +79,14 @@ export interface PaperFill {
   timing: 'open' | 'intrabar' | 'tick';
 }
 
+type PriceAdjustment = 'unknown' | 'unadjusted' | 'forward' | 'backward';
+
 export interface QuantStudy {
   history: {
-    instrument: { symbol: string; kind: Feed['kind']; currency: string };
+    instrument: MarketQuote['instrument'];
     source: string;
-    quality: 'current' | 'stale' | 'unknown';
+    priceAdjustment: PriceAdjustment;
+    quality: MarketQuote['quality'];
     interval: Interval;
     requested: number;
     fetchedAt: string;
@@ -109,6 +128,28 @@ export interface LiveTick {
   stats: { accepted: number; duplicate: number; late: number; stale: number; gaps: number; blocked: number };
 }
 
+
+// Ticks pass through unchanged so JSON preserves the original UTC timestamps and trade ids.
+export interface TickSample {
+  ticks: Record<string, unknown>[];
+  plan: { latency_ms: number; costs: { fee_bps: number; slippage_bps: number; allocation_pct: 20 } };
+}
+
+export interface TradeSnapshot {
+  ticks: TickSample['ticks'];
+  resolution: 's' | 'us';
+  quality: 'current' | 'stale' | 'unknown';
+}
+
+export interface TickReport {
+  latest: LiveTick;
+  metrics: {
+    start: string; end: string;
+    netReturnPct: number; maxDrawdownPct: number; fees: number; slippage: number;
+    buyVolume: number; sellVolume: number; unknownVolume: number; quotedTicks: number;
+  };
+  fills: PaperFill[];
+}
 
 export interface ResearchSample {
   // Keep the original transport keys for lossless replay and export.
@@ -156,6 +197,7 @@ export interface ScreenResult {
   ranked: {
     symbol: string;
     source: string;
+    priceAdjustment: PriceAdjustment;
     holdoutStart: string;
     latest: QuantStudy['latest'];
     holdout: Performance;

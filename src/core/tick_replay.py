@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from data_provider.market_feed import Bar, Contract, Tick
+from data_provider.market_feed import Bar, Contract, Instant, Tick
 from src.core.paper import Fill, PaperAccount, PaperCosts
 
 
@@ -57,10 +57,27 @@ class ReplayRequest(Contract):
     plan: TickPlan = Field(default_factory=TickPlan)
 
 
+class ReplayMetrics(Contract):
+    """Trade-to-trade marks. No annualization or extrapolation past the last print."""
+
+    start: Instant
+    end: Instant
+    net_return_pct: float
+    max_drawdown_pct: float
+    slippage: float
+    fees: float
+    closed_trades: int
+    buy_volume: float
+    sell_volume: float
+    unknown_volume: float
+    quoted_ticks: int
+
+
 class ReplayResult(Contract):
     mode: Literal["paper"] = "paper"
     plan: TickPlan
     latest: TickView
+    metrics: ReplayMetrics
     bars: tuple[Bar, ...]
     fills: tuple[Fill, ...]
 
@@ -235,12 +252,32 @@ class TickEngine:
 def replay(request: ReplayRequest) -> ReplayResult:
     engine = TickEngine(request.plan)
     bars, fills = [], []
+    worst, quoted = 0.0, 0
+    volume = dict.fromkeys(("buy", "sell", "unknown"), 0.0)
     for tick in request.ticks:
         view = engine.on_trade(tick)
-        if view and view.closed_bar:
+        if view is None:
+            continue
+        worst = min(worst, view.drawdown_pct)
+        volume[tick.side] += tick.size
+        quoted += int(tick.bid is not None)
+        if view.closed_bar:
             bars.append(view.closed_bar)
-        if view and view.fill:
+        if view.fill:
             fills.append(view.fill)
     # Include rejects at the end of the trace in the returned counters.
     latest = engine.latest.model_copy(update={"stats": engine.stats})
-    return ReplayResult(plan=request.plan, latest=latest, bars=bars, fills=fills)
+    metrics = ReplayMetrics(
+        start=request.ticks[0].event_time,
+        end=latest.tick.event_time,
+        net_return_pct=100 * (latest.equity / request.plan.costs.capital - 1),
+        max_drawdown_pct=worst,
+        slippage=engine.account.slippage,
+        fees=engine.account.fees,
+        closed_trades=sum(fill.realized_pnl is not None for fill in fills),
+        buy_volume=volume["buy"],
+        sell_volume=volume["sell"],
+        unknown_volume=volume["unknown"],
+        quoted_ticks=quoted,
+    )
+    return ReplayResult(plan=request.plan, latest=latest, metrics=metrics, bars=bars, fills=fills)

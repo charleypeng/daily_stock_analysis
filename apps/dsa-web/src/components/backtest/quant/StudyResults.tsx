@@ -1,20 +1,23 @@
-import { useState } from 'react';
 import { ArrowRight, Check, CircleAlert } from 'lucide-react';
 import type { LabText } from '../../../locales/quantLab';
 import type { QuantStudy, Strategy } from '../../../types/quant';
-import { Button, Card, Tooltip } from '../../common';
+import { Card, Tooltip } from '../../common';
 import { number, pct, price, tone, utc } from './format';
+import { FillTable } from './FillTable';
 import { DepthPanel } from './DepthPanel';
 import { ResultTable } from './ResultTable';
 import { MarketHeadlines } from './MarketHeadlines';
 import { MarketTape } from './MarketTape';
+import { QuoteMonitor } from './QuoteMonitor';
 import { StudyChart } from './StudyChart';
 
 interface Props {
   study: QuantStudy;
   text: LabText;
   switchStrategy: (strategy: Strategy) => void;
+  quoteProvider: string;
   canStream: boolean;
+  tradeLimit: number;
   canInspectDepth: boolean;
   imported: boolean;
 }
@@ -28,36 +31,7 @@ function Metric({ title, value, delta }: { title: string; value: string; delta?:
 
 const tableStyle = 'w-full text-right text-sm tabular-nums whitespace-nowrap [&_th]:font-medium [&_th]:text-xs [&_th]:text-secondary-text [&_tr]:border-b [&_tr]:border-border/70 [&_td]:px-3 [&_th]:px-3 [&_td]:py-2.5 [&_th]:py-2 [&_td:first-child]:text-left [&_th:first-child]:text-left';
 
-function FillTable({ study, text }: Pick<Props, 'study' | 'text'>) {
-  const [all, setAll] = useState(false);
-  const rows = [...study.fills].reverse();
-  return (
-    <Card padding="sm" className="min-w-0">
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold">{text.fills} · {rows.length}</h3>
-        {rows.length > 6 && <Button size="sm" variant="ghost" onClick={() => setAll(!all)}>{all ? text.less : text.more}</Button>}
-      </div>
-      {!rows.length ? <p className="py-2 text-sm text-muted-text">{text.noTrades}</p> : (
-        <div className="max-h-96 overflow-auto" tabIndex={0} role="region" aria-label={text.fills}>
-          <ResultTable label={text.fills}
-            labels={[`${text.time} · UTC`, text.quantity, text.fillPrice, text.fees, text.realized, text.reason]}
-            rows={rows.slice(0, all ? undefined : 6).map((fill, i) => ({
-              id: `${fill.time}-${i}`,
-              cells: [
-                `${utc(fill.time)} UTC`,
-                <span className={tone(fill.side === 'buy' ? 1 : -1)}>{text[fill.side]} {number(fill.quantity, 5)}</span>,
-                price(fill.price), number(fill.fee),
-                <span className={tone(fill.realizedPnl)}>{number(fill.realizedPnl)}</span>,
-                <span>{fill.reason === 'drawdown' ? text.drawdownStop : text[fill.reason]} {fill.timing === 'intrabar' && <span className="text-xs text-muted-text">{text.intrabar}</span>}</span>,
-              ],
-            }))} />
-        </div>
-      )}
-    </Card>
-  );
-}
-
-export function StudyResults({ study, text, switchStrategy, canStream, canInspectDepth, imported }: Props) {
+export function StudyResults({ study, text, switchStrategy, quoteProvider, canStream, tradeLimit, canInspectDepth, imported }: Props) {
   const { plan, latest, history, results } = study;
   const current = results.find(r => r.strategy === plan.strategy)!;
   const { full, holdout } = current;
@@ -74,9 +48,11 @@ export function StudyResults({ study, text, switchStrategy, canStream, canInspec
               <span className="text-xs text-secondary-text">{currency} · {text.closed}</span>
             </div>
             <p className="mt-1 text-xs text-secondary-text">
-              {history.source} · {history.interval} · {history.bars.length} {text.barsUnit} · {utc(latest.asOf)} UTC
+              {history.source} · {text.adjustment[history.priceAdjustment]} · {history.interval} · {history.bars.length} {text.barsUnit} · {utc(latest.asOf)} UTC
             </p>
           </div>
+          {!imported && <QuoteMonitor key={`${symbol}/${history.source}`} text={text} symbol={symbol}
+            provider={quoteProvider} />}
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md bg-muted px-2.5 py-1.5 text-xs font-medium">{text[plan.strategy]}</span>
             <span className="rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-xs font-medium text-primary">{imported ? text.sampleTarget : text.target} · {text[latest.target]}</span>
@@ -114,7 +90,8 @@ export function StudyResults({ study, text, switchStrategy, canStream, canInspec
           </aside>
         </div>
       </Card>
-      {canStream && <MarketTape text={text} symbol={symbol} source={history.source} />}
+      {(canStream || tradeLimit > 0) && <MarketTape key={`${symbol}/${history.source}`}
+        text={text} symbol={symbol} source={history.source} canStream={canStream} tradeLimit={tradeLimit} />}
       {canInspectDepth && <DepthPanel text={text} symbol={symbol} source={history.source} />}
       <Card padding="sm" className="min-w-0">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -157,7 +134,7 @@ export function StudyResults({ study, text, switchStrategy, canStream, canInspec
           </div>
         </details>
       </Card>
-      <FillTable study={study} text={text} />
+      <Card padding="sm" className="min-w-0"><FillTable fills={study.fills} text={text} /></Card>
       <p className="text-xs leading-5 text-secondary-text">{text.risk}</p>
     </section>
   );

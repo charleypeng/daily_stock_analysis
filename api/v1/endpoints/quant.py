@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from api.middlewares.auth import admin_session_cookie
 from api.v1.schemas.common import ErrorResponse
-from data_provider.market_feed import FeedSpec, FeedUnavailable, History, Interval, Quote, instrument
+from data_provider.market_feed import FeedSpec, FeedUnavailable, History, Interval, Quote, TradeTape, instrument
 from src.core.market_depth import DepthView, assess_depth
 from src.core.quant_lab import STRATEGIES, ResearchPlan, Study, research
 from src.core.tick_replay import ReplayRequest, ReplayResult, TickPlan, replay
@@ -61,6 +61,18 @@ def strategies() -> dict:
 def quote(symbol: Symbol, feeds: Feeds, provider: Provider = "auto") -> Quote:
     with _translate():
         return feeds.quote(symbol, provider)
+
+
+@router.get("/trades")
+def recent_trades(
+    symbol: Symbol,
+    feeds: Feeds,
+    provider: Provider = "auto",
+    limit: int = Query(300, ge=1, le=1000),
+) -> TradeTape:
+    """Fetch a single venue's recent prints for historical replay."""
+    with _translate():
+        return feeds.recent_trades(symbol, limit, provider)
 
 
 @router.get("/depth")

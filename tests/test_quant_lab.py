@@ -74,6 +74,18 @@ def test_intrabar_stop_and_reentry_require_fresh_signal():
     assert reentry.time == bars[5].start
 
 
+def test_zero_volume_does_not_rearm_a_stopped_long_signal():
+    bars = list(series(7, price=lambda _: 100).bars)
+    bars[1] = bars[1].model_copy(update={"low": 93})
+    bars[2] = bars[2].model_copy(update={"volume": 0})
+    costs = PaperCosts(fee_bps=0, slippage_bps=0, stop_loss_pct=5)
+    run = _simulate(tuple(bars), [True] * 7, 1, 7, costs)
+    assert [fill.reason for fill in run.fills] == ["signal", "stop"]
+    assert run.account.stopped and run.account.quantity == 0
+    reset = _simulate(tuple(bars), [True] * 4 + [False, True, True], 1, 7, costs)
+    assert reset.fills[-1].time == bars[6].start and reset.fills[-1].side == "buy"
+
+
 def test_drawdown_closes_at_next_open_and_never_restarts():
     bars = series(6, price=lambda i: [100, 90, 89, 90, 99, 105][i]).bars
     costs = PaperCosts(fee_bps=0, slippage_bps=0, allocation_pct=100, stop_loss_pct=25, max_drawdown_pct=5)

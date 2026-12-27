@@ -1,6 +1,7 @@
 import type { UiLanguage } from '../i18n/uiText';
 
 const zh = {
+  adjustment: { unknown: '复权未知', unadjusted: '未复权', forward: '前复权', backward: '后复权' },
   reports: '报告回测', lab: '策略实验室', symbol: '标的', interval: '周期', provider: '数据源',
   auto: '自动择源', equities: '股票数据链', bars: 'K 线数量', strategy: '策略',
   trend: '双均线趋势', breakout: '通道突破', reversion: '均值回归', momentum: '波动调整动量', walk_forward: '滚动选策',
@@ -15,6 +16,8 @@ const zh = {
   feeBps: '单边费率 bp', slippageBps: '单边滑点 bp', stopLossPct: '止损 %', maxDrawdownPct: '停机回撤 %',
   run: '运行回测', running: '计算中', retry: '重试', error: '暂时无法取得完整行情。请检查代码、周期和样本长度，或更换数据源。',
   invalid: '快窗口必须小于慢窗口，样本还需要覆盖 60 根训练与 20 根验证行情。',
+  quoteStart: '跟踪报价', quoteStop: '停止跟踪', quoteLabel: '最新报价', session: '当日', shares: '股',
+  quoteRefresh: '每 30 秒刷新', quoteStale: '报价已过期', quoteUnknown: '时效未知', quoteFailure: '报价不可用，30 秒后重试',
   paper: '仅模拟', closed: '收盘', open: '开盘', high: '最高', low: '最低', volume: '成交量',
   price: 'K 线', curve: '净值', long: '持有', flat: '空仓', unavailable: '无有效信号', hold: '维持', halted: '已停机',
   warmup: '预热', target: '下期目标', active: '生效规则', full: '全期收益', benchmark: '买入持有', excess: '超额收益',
@@ -28,6 +31,11 @@ const zh = {
   no_volume: '上期成交量为零，暂停建仓。', drawdownStop: '达到回撤上限，停止新开仓。',
   time: '时间', buy: '买入', sell: '卖出', quantity: '数量', fillPrice: '价格', realized: '已实现损益', reason: '原因',
   intrabar: '盘中触发，按收盘时点记载', more: '展开全部成交', less: '收起成交',
+  tickDetails: '逐笔模拟成交明细', tickPlayback: '逐笔回放', fetchTicks: '读取近期成交', tickRerun: '原样本复算', delay: '模拟延迟 · ms',
+  tickImport: '导入逐笔', tickExport: '导出逐笔', tickError: '逐笔回放失败。请核对来源、标的与逐笔文件，或重试。',
+  tickInfo: '按最近 30 笔判断方向，最多投入 20%。未提供买卖一档时按后续成交价叠加滑点，不估算排队或市场冲击。',
+  wholeSecond: '历史时间只到秒，同秒成交按编号排序，无法验证毫秒级延迟。',
+  gaps: '超过 30 秒的间隔', tickReturn: '模拟净收益', quotedTicks: '含买卖一档', tickData: '逐笔历史样本',
   live: '逐笔模拟', start: '连接逐笔行情', disconnect: '断开', connecting: '连接中', online: '已连接', offline: '已断开',
   reconnecting: '正在重连，模拟账户将重置', delayed: '等待新成交', vwap: '成交量加权价', flow: '主动买卖差', count: '有效笔数',
   lag: '延迟', equity: '模拟权益', filters: '已过滤', last: '最新成交', watch: '已收盘行情', lastFill: '最近一次模拟成交',
@@ -49,6 +57,7 @@ const zh = {
 type Text = { [K in keyof typeof zh]: typeof zh[K] };
 
 const en: Text = {
+  adjustment: { unknown: 'Adjustment unknown', unadjusted: 'Unadjusted', forward: 'Forward adjusted', backward: 'Backward adjusted' },
   reports: 'Report backtests', lab: 'Strategy lab', symbol: 'Symbol', interval: 'Interval', provider: 'Source',
   auto: 'Automatic', equities: 'Equity feeds', bars: 'Bars', strategy: 'Strategy',
   trend: 'MA trend', breakout: 'Channel breakout', reversion: 'Mean reversion', momentum: 'Volatility-adjusted momentum', walk_forward: 'Walk forward',
@@ -63,6 +72,8 @@ const en: Text = {
   feeBps: 'Fee per side · bp', slippageBps: 'Slippage · bp', stopLossPct: 'Stop loss %', maxDrawdownPct: 'Halt at drawdown %',
   run: 'Run study', running: 'Computing', retry: 'Retry', error: 'Complete data unavailable. Check the symbol, interval and sample length, or switch sources.',
   invalid: 'Fast must be below slow. Allow another 60 bars for training and 20 for evaluation.',
+  quoteStart: 'Track quote', quoteStop: 'Stop tracking', quoteLabel: 'Latest quote', session: 'Session', shares: 'shares',
+  quoteRefresh: 'Refresh every 30 s', quoteStale: 'Stale quote', quoteUnknown: 'Age unknown', quoteFailure: 'Quote unavailable. Retrying in 30 s.',
   paper: 'Paper only', closed: 'Close', open: 'Open', high: 'High', low: 'Low', volume: 'Volume',
   price: 'Candles', curve: 'Equity', long: 'Long', flat: 'Flat', unavailable: 'Unavailable', hold: 'Hold', halted: 'Halted',
   warmup: 'Warming up', target: 'Next target', active: 'Active rule', full: 'Net return', benchmark: 'Buy & hold', excess: 'Excess',
@@ -76,6 +87,11 @@ const en: Text = {
   no_volume: 'Previous volume was zero. No new entries.', drawdownStop: 'Drawdown limit reached. Entries disabled.',
   time: 'Time', buy: 'Buy', sell: 'Sell', quantity: 'Quantity', fillPrice: 'Price', realized: 'Realized P&L', reason: 'Reason',
   intrabar: 'Intrabar trigger logged at bar close', more: 'Show all fills', less: 'Show fewer fills',
+  tickDetails: 'Paper fill details', tickPlayback: 'Replay trades', fetchTicks: 'Fetch recent trades', tickRerun: 'Replay same sample', delay: 'Latency · ms',
+  tickImport: 'Import trades', tickExport: 'Export trades', tickError: 'Replay failed. Check the venue, symbol and trade file or retry.',
+  tickInfo: 'Uses the last 30 trades and up to 20% of capital. Without quotes, fills use later prints with slippage. Queue position and impact are excluded.',
+  wholeSecond: 'Second-level times. Ties use trade ID order. Subsecond latency cannot be verified.',
+  gaps: 'Gaps over 30 s', tickReturn: 'Paper net return', quotedTicks: 'With bid & ask', tickData: 'Historical trade sample',
   live: 'Trade tape', start: 'Connect tape', disconnect: 'Disconnect', connecting: 'Connecting', online: 'Connected', offline: 'Disconnected',
   reconnecting: 'Reconnecting with a new paper account', delayed: 'Waiting for trades', vwap: 'VWAP', flow: 'Trade imbalance', count: 'Accepted',
   lag: 'Lag', equity: 'Paper equity', filters: 'Filtered', last: 'Last trade', watch: 'Closed bars', lastFill: 'Latest paper fill',

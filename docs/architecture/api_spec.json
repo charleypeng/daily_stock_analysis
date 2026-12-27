@@ -3650,6 +3650,90 @@
           }
         }
       }
+    },
+    "/api/v1/quant/trades": {
+      "get": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Recent Trades",
+        "description": "Fetch a single venue's recent prints for historical replay.",
+        "operationId": "recent_trades_api_v1_quant_trades_get",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "default": "auto",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 300,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradeTape"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3987,6 +4071,13 @@
             "title": "Depth",
             "default": false
           },
+          "max_trades": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Max Trades",
+            "default": 0
+          },
           "requires_key": {
             "anyOf": [
               {
@@ -4263,6 +4354,17 @@
               "1d"
             ],
             "title": "Interval"
+          },
+          "price_adjustment": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "unadjusted",
+              "forward",
+              "backward"
+            ],
+            "title": "Price Adjustment",
+            "default": "unknown"
           },
           "bars": {
             "items": {
@@ -4894,6 +4996,9 @@
           "latest": {
             "$ref": "#/components/schemas/TickView"
           },
+          "metrics": {
+            "$ref": "#/components/schemas/ReplayMetrics"
+          },
           "bars": {
             "items": {
               "$ref": "#/components/schemas/Bar"
@@ -4914,6 +5019,7 @@
         "required": [
           "plan",
           "latest",
+          "metrics",
           "bars",
           "fills"
         ],
@@ -5037,6 +5143,16 @@
             "type": "string",
             "title": "Source"
           },
+          "price_adjustment": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "unadjusted",
+              "forward",
+              "backward"
+            ],
+            "title": "Price Adjustment"
+          },
           "holdout_start": {
             "type": "string",
             "format": "date-time",
@@ -5054,6 +5170,7 @@
         "required": [
           "symbol",
           "source",
+          "price_adjustment",
           "holdout_start",
           "latest",
           "holdout"
@@ -11936,6 +12053,150 @@
         ],
         "title": "DecisionSignalReviewMemory",
         "description": "Read-only, low-sensitivity review summary of DecisionSignal outcomes for one stock.\n\nAggregated server-side from signal-level outcomes/feedback.  Raw evidence,\nprompt text, diagnostics, and holdings are intentionally excluded; the\npayload is observational context only and must not be used as a trading\nsignal."
+      },
+      "ReplayMetrics": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End"
+          },
+          "net_return_pct": {
+            "type": "number",
+            "title": "Net Return Pct"
+          },
+          "max_drawdown_pct": {
+            "type": "number",
+            "title": "Max Drawdown Pct"
+          },
+          "slippage": {
+            "type": "number",
+            "title": "Slippage"
+          },
+          "fees": {
+            "type": "number",
+            "title": "Fees"
+          },
+          "closed_trades": {
+            "type": "integer",
+            "title": "Closed Trades"
+          },
+          "buy_volume": {
+            "type": "number",
+            "title": "Buy Volume"
+          },
+          "sell_volume": {
+            "type": "number",
+            "title": "Sell Volume"
+          },
+          "unknown_volume": {
+            "type": "number",
+            "title": "Unknown Volume"
+          },
+          "quoted_ticks": {
+            "type": "integer",
+            "title": "Quoted Ticks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "net_return_pct",
+          "max_drawdown_pct",
+          "slippage",
+          "fees",
+          "closed_trades",
+          "buy_volume",
+          "sell_volume",
+          "unknown_volume",
+          "quoted_ticks"
+        ],
+        "title": "ReplayMetrics",
+        "description": "Trade-to-trade marks. No annualization or extrapolation past the last print."
+      },
+      "TradeTape": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schema Version",
+            "default": 1
+          },
+          "instrument": {
+            "$ref": "#/components/schemas/Instrument"
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^[\\w .-]{1,64}$",
+            "title": "Source"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fetched At"
+          },
+          "fallback_from": {
+            "items": {
+              "type": "string",
+              "pattern": "^[\\w .-]{1,64}$"
+            },
+            "type": "array",
+            "title": "Fallback From",
+            "default": []
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "current",
+              "stale",
+              "unknown"
+            ],
+            "title": "Quality",
+            "default": "unknown"
+          },
+          "requested": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Requested"
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "s",
+              "us"
+            ],
+            "title": "Resolution"
+          },
+          "ticks": {
+            "items": {
+              "$ref": "#/components/schemas/Tick"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Ticks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "instrument",
+          "source",
+          "fetched_at",
+          "requested",
+          "resolution",
+          "ticks"
+        ],
+        "title": "TradeTape",
+        "description": "A single venue's bounded snapshot, ordered from oldest trade to newest."
       }
     },
     "securitySchemes": {

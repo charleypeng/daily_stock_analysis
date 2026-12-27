@@ -122,6 +122,8 @@ def test_published_quant_routes_and_auth_follow_runtime_schema():
         "ScreenResult",
         "ReplayRequest",
         "ReplayResult",
+        "TradeTape",
+        "ReplayMetrics",
     ):
         assert live["components"]["schemas"][model] == static["components"]["schemas"][model]
 
