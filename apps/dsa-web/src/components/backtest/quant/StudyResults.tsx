@@ -4,6 +4,8 @@ import type { LabText } from '../../../locales/quantLab';
 import type { QuantStudy, Strategy } from '../../../types/quant';
 import { Button, Card, Tooltip } from '../../common';
 import { number, pct, price, tone, utc } from './format';
+import { DepthPanel } from './DepthPanel';
+import { ResultTable } from './ResultTable';
 import { MarketHeadlines } from './MarketHeadlines';
 import { MarketTape } from './MarketTape';
 import { StudyChart } from './StudyChart';
@@ -13,6 +15,8 @@ interface Props {
   text: LabText;
   switchStrategy: (strategy: Strategy) => void;
   canStream: boolean;
+  canInspectDepth: boolean;
+  imported: boolean;
 }
 
 function Metric({ title, value, delta }: { title: string; value: string; delta?: number }) {
@@ -35,28 +39,25 @@ function FillTable({ study, text }: Pick<Props, 'study' | 'text'>) {
       </div>
       {!rows.length ? <p className="py-2 text-sm text-muted-text">{text.noTrades}</p> : (
         <div className="max-h-96 overflow-auto" tabIndex={0} role="region" aria-label={text.fills}>
-          <table className={tableStyle}>
-            <thead><tr>
-              {[`${text.time} · UTC`, text.quantity, text.fillPrice, text.fees, text.realized, text.reason].map(label => <th key={label}>{label}</th>)}
-            </tr></thead>
-            <tbody>{rows.slice(0, all ? undefined : 6).map((fill, i) => (
-              <tr key={`${fill.time}-${i}`}>
-                <td>{utc(fill.time)}</td>
-                <td><span className={tone(fill.side === 'buy' ? 1 : -1)}>{text[fill.side]}</span> {number(fill.quantity, 5)}</td>
-                <td>{price(fill.price)}</td>
-                <td>{number(fill.fee)}</td>
-                <td className={tone(fill.realizedPnl)}>{number(fill.realizedPnl)}</td>
-                <td>{fill.reason === 'drawdown' ? text.drawdownStop : text[fill.reason]} {fill.timing === 'intrabar' && <span className="text-xs text-muted-text">{text.intrabar}</span>}</td>
-              </tr>
-            ))}</tbody>
-          </table>
+          <ResultTable label={text.fills}
+            labels={[`${text.time} · UTC`, text.quantity, text.fillPrice, text.fees, text.realized, text.reason]}
+            rows={rows.slice(0, all ? undefined : 6).map((fill, i) => ({
+              id: `${fill.time}-${i}`,
+              cells: [
+                `${utc(fill.time)} UTC`,
+                <span className={tone(fill.side === 'buy' ? 1 : -1)}>{text[fill.side]} {number(fill.quantity, 5)}</span>,
+                price(fill.price), number(fill.fee),
+                <span className={tone(fill.realizedPnl)}>{number(fill.realizedPnl)}</span>,
+                <span>{fill.reason === 'drawdown' ? text.drawdownStop : text[fill.reason]} {fill.timing === 'intrabar' && <span className="text-xs text-muted-text">{text.intrabar}</span>}</span>,
+              ],
+            }))} />
         </div>
       )}
     </Card>
   );
 }
 
-export function StudyResults({ study, text, switchStrategy, canStream }: Props) {
+export function StudyResults({ study, text, switchStrategy, canStream, canInspectDepth, imported }: Props) {
   const { plan, latest, history, results } = study;
   const current = results.find(r => r.strategy === plan.strategy)!;
   const { full, holdout } = current;
@@ -78,7 +79,7 @@ export function StudyResults({ study, text, switchStrategy, canStream }: Props) 
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md bg-muted px-2.5 py-1.5 text-xs font-medium">{text[plan.strategy]}</span>
-            <span className="rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-xs font-medium text-primary">{text.target} · {text[latest.target]}</span>
+            <span className="rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-xs font-medium text-primary">{imported ? text.sampleTarget : text.target} · {text[latest.target]}</span>
           </div>
         </div>
         {history.fallbackFrom.length > 0 && <p className="mb-3 text-xs text-secondary-text">{text.sourceChange} {history.fallbackFrom.join(' / ')}</p>}
@@ -109,38 +110,38 @@ export function StudyResults({ study, text, switchStrategy, canStream }: Props) 
                 <dt className="text-secondary-text">{key}</dt><dd className="font-medium tabular-nums">{value}</dd>
               </div>)}
             </dl>
-            <MarketHeadlines text={text} symbol={symbol} />
+            {!imported && <MarketHeadlines text={text} symbol={symbol} />}
           </aside>
         </div>
       </Card>
       {canStream && <MarketTape text={text} symbol={symbol} source={history.source} />}
+      {canInspectDepth && <DepthPanel text={text} symbol={symbol} source={history.source} />}
       <Card padding="sm" className="min-w-0">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="text-sm font-semibold">{text.compare}</h3>
           <span className="text-xs text-secondary-text">{text.holdoutShort} · {utc(study.holdoutStart)} UTC</span>
         </div>
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={text.compare}>
-          <table className={tableStyle}>
-            <thead><tr>
-              {[text.strategy, text.full, text.holdout, text.excess, text.drawdown, text.sharpe, 'Sortino', text.closeCount, text.winRate].map(label => <th key={label}>{label}</th>)}
-            </tr></thead>
-            <tbody>{results.map(r => <tr key={r.strategy} className={r.strategy === plan.strategy ? 'bg-primary/5' : 'hover:bg-muted/60'}>
-              <td>
+          <ResultTable label={text.compare}
+            labels={[text.strategy, text.full, text.holdout, text.excess, text.drawdown, text.sharpe, 'Sortino', text.closeCount, text.winRate]}
+            rows={results.map(r => ({
+              id: r.strategy,
+              active: r.strategy === plan.strategy,
+              cells: [
                 <Tooltip content={r.strategy === plan.strategy ? text.method[r.strategy] : text.change}>
                   <button type="button" className="inline-flex items-center gap-2 font-medium text-primary hover:underline disabled:no-underline"
                     disabled={r.strategy === plan.strategy} onClick={() => switchStrategy(r.strategy)}>
-                  {text[r.strategy]}{r.strategy === plan.strategy ? <Check size={14} /> : <ArrowRight size={13} />}
+                    {text[r.strategy]}{r.strategy === plan.strategy ? <Check size={14} /> : <ArrowRight size={13} />}
                   </button>
-                </Tooltip>
-              </td>
-              <td className={tone(r.full.netReturnPct)}>{pct(r.full.netReturnPct)}</td>
-              <td className={tone(r.holdout.netReturnPct)}>{pct(r.holdout.netReturnPct)}</td>
-              <td className={tone(r.full.excessPct)}>{pct(r.full.excessPct)}</td>
-              <td className={tone(r.full.maxDrawdownPct)}>{pct(r.full.maxDrawdownPct)}</td>
-              <td>{number(r.full.sharpe)}</td><td>{number(r.full.sortino)}</td>
-              <td>{r.full.closedTrades}</td><td>{r.full.winRatePct == null ? '—' : `${number(r.full.winRatePct, 1)}%`}</td>
-            </tr>)}</tbody>
-          </table>
+                </Tooltip>,
+                <span className={tone(r.full.netReturnPct)}>{pct(r.full.netReturnPct)}</span>,
+                <span className={tone(r.holdout.netReturnPct)}>{pct(r.holdout.netReturnPct)}</span>,
+                <span className={tone(r.full.excessPct)}>{pct(r.full.excessPct)}</span>,
+                <span className={tone(r.full.maxDrawdownPct)}>{pct(r.full.maxDrawdownPct)}</span>,
+                number(r.full.sharpe), number(r.full.sortino), r.full.closedTrades,
+                r.full.winRatePct == null ? '—' : `${number(r.full.winRatePct, 1)}%`,
+              ],
+            }))} />
         </div>
         <p className="mt-3 text-xs leading-5 text-secondary-text">{text.historyHint}</p>
         <details className="mt-2 text-xs">

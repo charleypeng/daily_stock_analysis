@@ -6,12 +6,23 @@ from typing import Iterable
 
 from data_provider.bitcoin import Bitstamp, Coinbase, Kraken
 from data_provider.equity_feed import EquityFeed
-from data_provider.market_feed import FeedSpec, FeedUnavailable, History, Interval, MarketFeed, Quote, instrument
+from data_provider.market_feed import (
+    FeedSpec,
+    FeedUnavailable,
+    History,
+    Interval,
+    MarketFeed,
+    OrderBook,
+    Quote,
+    instrument,
+)
 
 
 class MarketFeedService:
     def __init__(self, feeds: Iterable[MarketFeed] | None = None):
         self.feeds = tuple(feeds) if feeds is not None else (Coinbase(), Kraken(), Bitstamp(), EquityFeed())
+        if any(feed.spec.depth and not callable(getattr(feed, "book", None)) for feed in self.feeds):
+            raise ValueError("Depth requires a book adapter")
         names = [f.spec.id for f in self.feeds]
         if len(set(names)) != len(names) or "auto" in names:
             raise ValueError("Provider ids must be unique")
@@ -19,7 +30,7 @@ class MarketFeedService:
     def providers(self) -> list[FeedSpec]:
         return [feed.spec for feed in self.feeds]
 
-    def select(self, asset, provider, *, interval=None, limit=None, streaming=False):
+    def select(self, asset, provider, *, interval=None, limit=None, streaming=False, depth=False):
         candidates = [
             feed
             for feed in self.feeds
@@ -28,6 +39,7 @@ class MarketFeedService:
             and (interval is None or interval in feed.spec.intervals)
             and (limit is None or 1 <= limit <= feed.spec.max_bars)
             and (not streaming or feed.spec.streaming)
+            and (not depth or feed.spec.depth)
         ]
         if not candidates:
             raise ValueError("Unsupported provider, symbol, interval or limit")
@@ -64,6 +76,20 @@ class MarketFeedService:
         if best is not None:
             return best
         raise FeedUnavailable("All eligible providers failed")
+
+    def book(self, symbol: str, levels: int = 10, provider: str = "auto") -> OrderBook:
+        asset = instrument(symbol)
+        if not 1 <= levels <= 50:
+            raise ValueError("Invalid depth")
+        feeds = self.select(asset, provider, depth=True)
+
+        def read_book(feed):
+            book = feed.book(asset, levels)
+            if book.source != feed.spec.id or max(len(book.asks), len(book.bids)) > levels:
+                raise FeedUnavailable("Unexpected order book venue or size")
+            return book
+
+        return self._fetch(asset, feeds, read_book)
 
     def quote(self, symbol: str, provider: str = "auto") -> Quote:
         asset = instrument(symbol)

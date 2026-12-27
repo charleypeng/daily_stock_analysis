@@ -7,6 +7,7 @@ export interface Feed {
   intervals: Interval[];
   maxBars: number;
   streaming: boolean;
+  depth: boolean;
 }
 
 export interface StudyInput {
@@ -68,10 +69,14 @@ export interface QuantStudy {
     source: string;
     quality: 'current' | 'stale' | 'unknown';
     interval: Interval;
+    requested: number;
+    fetchedAt: string;
     fallbackFrom: string[];
     bars: Bar[];
   };
-  plan: { strategy: Strategy; fast: number; slow: number; costs: { capital: number } };
+  plan: Pick<StudyInput, 'strategy' | 'fast' | 'slow'> & {
+    costs: Omit<StudyInput, 'symbol' | 'provider' | 'interval' | 'limit' | 'strategy' | 'fast' | 'slow'>;
+  };
   holdoutStart: string;
   latest: {
     asOf: string;
@@ -102,4 +107,58 @@ export interface LiveTick {
   equity: number;
   fill: PaperFill | null;
   stats: { accepted: number; duplicate: number; late: number; stale: number; gaps: number; blocked: number };
+}
+
+
+export interface ResearchSample {
+  // Keep the original transport keys for lossless replay and export.
+  history: Record<string, unknown>;
+  plan: Record<string, unknown>;
+}
+
+export interface ResearchRun {
+  study: QuantStudy;
+  sample: ResearchSample;
+}
+
+export interface Sweep {
+  filled: number;
+  unfilled: number;
+  levelsUsed: number;
+  complete: boolean;
+  averagePrice: number | null;
+  impactBps: number | null;
+}
+
+export interface PriceLevel { price: number; size: number }
+
+export interface DepthView {
+  book: {
+    source: string;
+    eventTime: string | null;
+    fetchedAt: string;
+    quality: 'current' | 'stale' | 'unknown';
+    bids: PriceLevel[];
+    asks: PriceLevel[];
+  };
+  mid: number;
+  spread: number;
+  spreadBps: number;
+  bidSize: number;
+  askSize: number;
+  imbalance: number;
+  quantity: number;
+  buy: Sweep;
+  sell: Sweep;
+}
+
+export interface ScreenResult {
+  ranked: {
+    symbol: string;
+    source: string;
+    holdoutStart: string;
+    latest: QuantStudy['latest'];
+    holdout: Performance;
+  }[];
+  excluded: { symbol: string; reason: 'unavailable' | 'history' | 'stale' | 'target' }[];
 }

@@ -34,7 +34,17 @@ const zh = {
   liveHint: '独立逐笔模拟账户按最近 30 笔成交判断方向，最多投入 20%，仅在后续成交撮合。重连时重置。',
   closeChart: '方向键查看前后数据', show: '查看', folds: '滚动窗口', train: '训练截止', test: '验证时段',
   pending: '下一窗口', entry: '本期标的', preview: '选择标的、周期和策略，运行后可查看回测与逐笔模拟。',
-  barsUnit: '根', liveStatus: '逐笔成交状态', noTime: '时间未知', result: '回测结果', change: '切换策略并按当前行情重新计算',
+  book: '盘口快照', readBook: '获取盘口', refreshBook: '刷新盘口', bookFailed: '未取得有效双边报价，请稍后重试。',
+  bid: '买价', ask: '卖价', bidSize: '买量', askSize: '卖量', spread: '价差', mid: '中间价', imbalance: '挂单量差比',
+  buySweep: '模拟买入均价', sellSweep: '模拟卖出均价', unfilled: '可见深度不足，缺口', impact: '较最优价偏离',
+  bookHint: '每侧最多十档，数量单位 BTC。仅按快照估算，未计手续费、延迟与撤单。',
+  bookTime: '快照时间', fetched: '获取时间', timeUnknown: '场所未提供快照时间', oldBook: '快照已超过 10 秒，请刷新后再查看。',
+  exitSample: '退出回放', importSample: '导入样本', exportSample: '导出样本', sampleMode: '历史样本回放', sampleTarget: '样本末目标',
+  sampleError: '样本无效。请使用不超过 2 MB 的标准行情与策略 JSON。', sampleHelp: '仅将样本的 history、plan 发送给当前服务复算，不查询交易所。',
+  screen: '批量筛选', symbols: '标的列表', screenNow: '开始筛选', screenHint: '最多 10 个标的，逗号分隔。使用当前策略和成本，自动获取日线，按样本外超额收益排序。交易日历不同，需核对各自行情区间。',
+  badScreen: '请核对代码、重复标的和样本长度，或稍后重试。', openStudy: '查看回测', holdoutWindow: '样本外区间',
+  exclusions: { unavailable: '数据不可用', history: '历史不完整', stale: '时效不足', target: '目标不符' },
+  barsUnit: '根', liveStatus: '逐笔成交状态', noTime: '时间未知', result: '回测结果', change: '用同一份行情重算此策略',
 };
 type Text = { [K in keyof typeof zh]: typeof zh[K] };
 
@@ -72,7 +82,17 @@ const en: Text = {
   liveHint: 'Separate paper account. Uses the last 30 trades, allocates up to 20% and fills on subsequent trades. Resets on reconnect.',
   closeChart: 'Use arrow keys to inspect points', show: 'View', folds: 'Walk-forward windows', train: 'Trained through', test: 'Test window',
   pending: 'Next window', entry: 'Instrument', preview: 'Choose a market, interval and strategy to start a study and explore the tape.',
-  barsUnit: 'bars', liveStatus: 'Trade stream status', noTime: 'Time unknown', result: 'Study results', change: 'Run this strategy with current data',
+  book: 'Order book', readBook: 'Get snapshot', refreshBook: 'Refresh snapshot', bookFailed: 'No valid two-sided quote. Try again later.',
+  bid: 'Bid', ask: 'Ask', bidSize: 'Bid size', askSize: 'Ask size', spread: 'Spread', mid: 'Midpoint', imbalance: 'Depth imbalance',
+  buySweep: 'Paper buy VWAP', sellSweep: 'Paper sell VWAP', unfilled: 'Insufficient depth, short by', impact: 'From best price',
+  bookHint: 'Up to ten levels per side in BTC. Snapshot estimates exclude fees, latency and cancellations.',
+  bookTime: 'Book time', fetched: 'Fetched', timeUnknown: 'No venue timestamp', oldBook: 'Snapshot over 10 seconds old. Refresh for new estimates.',
+  exitSample: 'Exit replay', importSample: 'Import sample', exportSample: 'Export sample', sampleMode: 'Historical replay', sampleTarget: 'Final target',
+  sampleError: 'Invalid sample. Use a standard history and plan JSON file up to 2 MB.', sampleHelp: 'Only history and plan go to this server for replay. No exchange request.',
+  screen: 'Batch screen', symbols: 'Symbols', screenNow: 'Run screen', screenHint: 'Up to 10 comma-separated symbols. Uses the current strategy and costs on daily bars, sorted by holdout excess return. Check dates across trading calendars.',
+  badScreen: 'Check symbols, duplicates and sample length, or try again later.', openStudy: 'Open study', holdoutWindow: 'Holdout period',
+  exclusions: { unavailable: 'No data', history: 'Incomplete history', stale: 'Not current', target: 'Target mismatch' },
+  barsUnit: 'bars', liveStatus: 'Trade stream status', noTime: 'Time unknown', result: 'Study results', change: 'Replay this strategy on the same bars',
 };
 export const QUANT_TEXT: Record<UiLanguage, Text> = { zh, en };
 export type LabText = Text;

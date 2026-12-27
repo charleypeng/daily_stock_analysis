@@ -20,6 +20,7 @@
 | --- | --- |
 | `GET /providers`、`GET /strategies` | 查询能力、周期、长度上限和研究默认值 |
 | `GET /quote?symbol=BTC-USD&provider=bitstamp` | 价格、买卖一档、成交量窗口、行情时间和获取时间。无时间时不使用抓取时间替代 |
+| `GET /depth?symbol=BTC&provider=coinbase&levels=10&quantity=0.1` | 双边聚合盘口、价差、中间价、深度不平衡与模拟扫单。每侧 1–50 档，数量用 BTC |
 | `GET /bars?symbol=BTC-USD&interval=1h&limit=240` | 已收盘 OHLCV 和缺口数。所有时间为 UTC，区间左闭右开，成交量单位为 BTC 或股，未知值为 null |
 | `GET /news?symbol=BTC&limit=5` | 按时间去重的标题、来源、链接与主题。默认用 Yahoo Finance，BTC 还可回退到 [CoinDesk RSS](https://www.coindesk.com/coindesk-news/2021/09/17/coindesk-rss)。明确选 `provider=configured` 才使用现有搜索配置，可能计费 |
 | `POST /research` | 请求示例 `{"symbol":"BTC-USD","provider":"auto","interval":"1h","limit":240,"plan":{"strategy":"walk_forward","costs":{"fee_bps":10,"slippage_bps":5}}}` |
@@ -27,6 +28,13 @@
 | `POST /screen` | 如 `{"symbols":["AAPL","MSFT","BTC-USD"],"target":"long"}`，至多 10 个标的，按样本外超额收益排序并列出排除原因。跨市场日历和窗口不同 |
 | `GET /stream?symbol=BTC-USD&provider=auto&bucket_seconds=5` | SSE，支持 1、5、15、60 秒桶。`session`、`tick`、`filtered`、`heartbeat`、`reconnecting`、`end` 事件分别指示会话、数据、过滤、保活、重连和结束 |
 | `POST /replay` | 离线提交 `{"ticks":[{"symbol":"BTC-USD","source":"sample","trade_id":"1","event_time":"2025-01-01T00:00:00Z","price":100,"size":0.2,"side":"buy"}]}`。每次最多 10,000 笔，可附 `plan`，`side` 为主动买、主动卖或 `unknown`，可同时提供 `bid` 和 `ask` |
+
+### 在同一批数据上验证
+
+- 点击对比表中的其他策略，复用原始 K 线和成本。再次点「运行回测」才会重新拉取行情。导出样本得到仅含 `history` 和 `plan` 的 JSON。导入同一格式（最多 2 MiB、1,000 根）后只向当前服务提交样本复算。回放中可调整参数，不展示实时盘口或新闻，退出后才能重选标的。自备数据请先校对交易日、时区、复权、来源、缺口与使用授权。
+- 「批量筛选」沿用当前策略、窗口、成本与样本长度，按需自动取最多 10 个标的的日线。表内收益、超额、回撤与夏普均来自各自样本外区间。股票和比特币的交易日历不同，请核对区间后再比较。点击代码会重新取该标的的日线研究。
+- 「盘口快照」按需查看当前场所前十档。[Coinbase](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-book) 使用聚合二档接口，数量不乘订单笔数。[Kraken](https://docs.kraken.com/api-reference/market-data/get-order-book) 各价位有更新时间，但整本快照时间未知。[Bitstamp](https://www.bitstamp.net/api/) 使用微秒时间。快照超过 10 秒提示刷新。拒绝交叉盘、重复价位、乱序或空盘口。公开接口请求耗时和交易所更新周期均会影响时效。
+- 不平衡为可见买量减卖量后除以两侧总量。模拟买入逐档消耗卖量，模拟卖出逐档消耗买量。偏离按相对最优单边价的绝对基点数计算。深度不足时只显示可覆盖数量与缺口，不给出完整成交均价。这是静态估算，未包含撤单、延迟与手续费，独立于回测和逐笔模拟。接入新盘口源时声明 `FeedSpec.depth=True`，按 `DepthFeed.book` 返回同场所 `OrderBook`。
 
 扩展行情源时实现 `data_provider.market_feed.MarketFeed`，在 `MarketFeedService` 构造器中注册唯一 `FeedSpec`。客户端只选已注册标识，不传任意网关地址。传输错误转换为 `FeedUnavailable`。请求不支持或缺口未核验返回 422，全源不可用返回 503。新增依赖 `websockets` 随 `requirements.txt` 安装，Docker 与桌面重新构建时同步，无环境变量变更。
 

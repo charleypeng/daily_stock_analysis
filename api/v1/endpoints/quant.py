@@ -6,10 +6,13 @@ import json
 from contextlib import aclosing, contextmanager
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security
 from fastapi.responses import StreamingResponse
 
+from api.middlewares.auth import admin_session_cookie
+from api.v1.schemas.common import ErrorResponse
 from data_provider.market_feed import FeedSpec, FeedUnavailable, History, Interval, Quote, instrument
+from src.core.market_depth import DepthView, assess_depth
 from src.core.quant_lab import STRATEGIES, ResearchPlan, Study, research
 from src.core.tick_replay import ReplayRequest, ReplayResult, TickPlan, replay
 from src.services.market_feed_service import MarketFeedService
@@ -17,7 +20,10 @@ from src.services.market_news_service import NewsProvider, NewsResult, market_ne
 from src.services.quant_service import QuantService, ScreenRequest, ScreenResult, StudyRequest
 from src.services.tick_stream_service import TickHub
 
-router = APIRouter()
+router = APIRouter(
+    dependencies=[Security(admin_session_cookie)],
+    responses={401: {"model": ErrorResponse, "description": "Administrator session required if ADMIN_AUTH_ENABLED=true"}},
+)
 Symbol = Annotated[str, Query(min_length=1, max_length=24)]
 Provider = Annotated[str, Query(min_length=1, max_length=32)]
 
@@ -55,6 +61,19 @@ def strategies() -> dict:
 def quote(symbol: Symbol, feeds: Feeds, provider: Provider = "auto") -> Quote:
     with _translate():
         return feeds.quote(symbol, provider)
+
+
+@router.get("/depth")
+def depth(
+    symbol: Symbol,
+    feeds: Feeds,
+    provider: Provider = "auto",
+    levels: int = Query(10, ge=1, le=50),
+    quantity: float = Query(0.1, ge=1e-8, le=1e6),
+) -> DepthView:
+    """Inspect visible liquidity. No order is routed or persisted."""
+    with _translate():
+        return assess_depth(feeds.book(symbol, levels, provider), quantity)
 
 
 @router.get("/bars")

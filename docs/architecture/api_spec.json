@@ -2909,10 +2909,2666 @@
           }
         }
       }
+    },
+    "/api/v1/quant/providers": {
+      "get": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Providers",
+        "operationId": "providers_api_v1_quant_providers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FeedSpec"
+                  },
+                  "type": "array",
+                  "title": "Response Providers Api V1 Quant Providers Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quant/strategies": {
+      "get": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Strategies",
+        "operationId": "strategies_api_v1_quant_strategies_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Strategies Api V1 Quant Strategies Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quant/quote": {
+      "get": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Quote",
+        "operationId": "quote_api_v1_quant_quote_get",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "default": "auto",
+              "title": "Provider"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quant/depth": {
+      "get": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Depth",
+        "description": "Inspect visible liquidity. No order is routed or persisted.",
+        "operationId": "depth_api_v1_quant_depth_get",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "default": "auto",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "levels",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 10,
+              "title": "Levels"
+            }
+          },
+          {
+            "name": "quantity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "maximum": 1000000.0,
+              "minimum": 1e-08,
+              "default": 0.1,
+              "title": "Quantity"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepthView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quant/bars": {
+      "get": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Bars",
+        "operationId": "bars_api_v1_quant_bars_get",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "default": "auto",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1m",
+                "5m",
+                "15m",
+                "1h",
+                "1d"
+              ],
+              "type": "string",
+              "default": "1d",
+              "title": "Interval"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 240,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/History"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quant/news": {
+      "get": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Headlines",
+        "operationId": "headlines_api_v1_quant_news_get",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "auto",
+                "yahoo",
+                "coindesk",
+                "configured"
+              ],
+              "type": "string",
+              "default": "auto",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 10,
+              "minimum": 1,
+              "default": 5,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quant/research": {
+      "post": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Study",
+        "operationId": "study_api_v1_quant_research_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Study"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quant/research/replay": {
+      "post": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Study History",
+        "description": "Evaluate an already normalized history. No exchange or portfolio access.",
+        "operationId": "study_history_api_v1_quant_research_replay_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_study_history_api_v1_quant_research_replay_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Study"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quant/screen": {
+      "post": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Screen",
+        "operationId": "screen_api_v1_quant_screen_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quant/replay": {
+      "post": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Replay Trades",
+        "operationId": "replay_trades_api_v1_quant_replay_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplayRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/quant/stream": {
+      "get": {
+        "tags": [
+          "Quant"
+        ],
+        "summary": "Trades",
+        "description": "Stream trade/flow snapshots, simulated fills, bar closes and session boundaries.",
+        "operationId": "trades_api_v1_quant_stream_get",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "default": "auto",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "bucket_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1",
+                "5",
+                "15",
+                "60"
+              ],
+              "type": "string",
+              "default": "5",
+              "title": "Bucket Seconds"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {}
+            }
+          },
+          "401": {
+            "description": "Administrator session required if ADMIN_AUTH_ENABLED=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "Bar": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End"
+          },
+          "open": {
+            "type": "number",
+            "maximum": 1000000000000.0,
+            "minimum": 1e-12,
+            "title": "Open"
+          },
+          "high": {
+            "type": "number",
+            "maximum": 1000000000000.0,
+            "minimum": 1e-12,
+            "title": "High"
+          },
+          "low": {
+            "type": "number",
+            "maximum": 1000000000000.0,
+            "minimum": 1e-12,
+            "title": "Low"
+          },
+          "close": {
+            "type": "number",
+            "maximum": 1000000000000.0,
+            "minimum": 1e-12,
+            "title": "Close"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1e+18,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume"
+        ],
+        "title": "Bar"
+      },
+      "Body_study_history_api_v1_quant_research_replay_post": {
+        "properties": {
+          "history": {
+            "$ref": "#/components/schemas/History"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/ResearchPlan"
+          }
+        },
+        "type": "object",
+        "required": [
+          "history",
+          "plan"
+        ],
+        "title": "Body_study_history_api_v1_quant_research_replay_post"
+      },
+      "Comparison": {
+        "properties": {
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "trend",
+              "breakout",
+              "reversion",
+              "momentum",
+              "walk_forward"
+            ],
+            "title": "Strategy"
+          },
+          "full": {
+            "$ref": "#/components/schemas/Performance"
+          },
+          "holdout": {
+            "$ref": "#/components/schemas/Performance"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "strategy",
+          "full",
+          "holdout"
+        ],
+        "title": "Comparison"
+      },
+      "CurvePoint": {
+        "properties": {
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time"
+          },
+          "equity": {
+            "type": "number",
+            "title": "Equity"
+          },
+          "benchmark": {
+            "type": "number",
+            "title": "Benchmark"
+          },
+          "drawdown_pct": {
+            "type": "number",
+            "title": "Drawdown Pct"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "time",
+          "equity",
+          "benchmark",
+          "drawdown_pct"
+        ],
+        "title": "CurvePoint"
+      },
+      "Decision": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "active_strategy": {
+            "type": "string",
+            "enum": [
+              "trend",
+              "breakout",
+              "reversion",
+              "momentum",
+              "walk_forward"
+            ],
+            "title": "Active Strategy"
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "long",
+              "flat",
+              "unavailable"
+            ],
+            "title": "Target"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "signal",
+              "stale",
+              "drawdown",
+              "stop",
+              "no_volume"
+            ],
+            "title": "Reason"
+          },
+          "factors": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Factors"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "as_of",
+          "active_strategy",
+          "target",
+          "reason",
+          "factors"
+        ],
+        "title": "Decision"
+      },
+      "DepthView": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "paper",
+            "title": "Mode",
+            "default": "paper"
+          },
+          "book": {
+            "$ref": "#/components/schemas/OrderBook"
+          },
+          "mid": {
+            "type": "number",
+            "title": "Mid"
+          },
+          "spread": {
+            "type": "number",
+            "title": "Spread"
+          },
+          "spread_bps": {
+            "type": "number",
+            "title": "Spread Bps"
+          },
+          "bid_size": {
+            "type": "number",
+            "title": "Bid Size"
+          },
+          "ask_size": {
+            "type": "number",
+            "title": "Ask Size"
+          },
+          "imbalance": {
+            "type": "number",
+            "title": "Imbalance"
+          },
+          "quantity": {
+            "type": "number",
+            "title": "Quantity"
+          },
+          "buy": {
+            "$ref": "#/components/schemas/Sweep"
+          },
+          "sell": {
+            "$ref": "#/components/schemas/Sweep"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "book",
+          "mid",
+          "spread",
+          "spread_bps",
+          "bid_size",
+          "ask_size",
+          "imbalance",
+          "quantity",
+          "buy",
+          "sell"
+        ],
+        "title": "DepthView"
+      },
+      "Exclusion": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "unavailable",
+              "history",
+              "stale",
+              "target"
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol",
+          "reason"
+        ],
+        "title": "Exclusion"
+      },
+      "FeedSpec": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[\\w .-]{1,64}$",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "spot",
+              "equity"
+            ],
+            "title": "Kind"
+          },
+          "intervals": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "1m",
+                "5m",
+                "15m",
+                "1h",
+                "1d"
+              ]
+            },
+            "type": "array",
+            "title": "Intervals"
+          },
+          "max_bars": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Max Bars"
+          },
+          "streaming": {
+            "type": "boolean",
+            "title": "Streaming"
+          },
+          "depth": {
+            "type": "boolean",
+            "title": "Depth",
+            "default": false
+          },
+          "requires_key": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requires Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "intervals",
+          "max_bars",
+          "streaming"
+        ],
+        "title": "FeedSpec"
+      },
+      "Fill": {
+        "properties": {
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time"
+          },
+          "timing": {
+            "type": "string",
+            "enum": [
+              "open",
+              "intrabar",
+              "tick"
+            ],
+            "title": "Timing"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "signal",
+              "stop",
+              "drawdown"
+            ],
+            "title": "Reason"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side"
+          },
+          "price": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Price"
+          },
+          "quantity": {
+            "type": "number",
+            "title": "Quantity"
+          },
+          "fee": {
+            "type": "number",
+            "title": "Fee"
+          },
+          "slippage": {
+            "type": "number",
+            "title": "Slippage"
+          },
+          "realized_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Pnl"
+          },
+          "cash": {
+            "type": "number",
+            "title": "Cash"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "time",
+          "timing",
+          "reason",
+          "side",
+          "price",
+          "quantity",
+          "fee",
+          "slippage",
+          "realized_pnl",
+          "cash"
+        ],
+        "title": "Fill"
+      },
+      "Fold": {
+        "properties": {
+          "trained_through": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Trained Through"
+          },
+          "train_bars": {
+            "type": "integer",
+            "title": "Train Bars"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "trend",
+              "breakout",
+              "reversion",
+              "momentum",
+              "walk_forward"
+            ],
+            "title": "Strategy"
+          },
+          "test_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Start"
+          },
+          "test_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test End"
+          },
+          "training_score": {
+            "type": "number",
+            "title": "Training Score"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "trained_through",
+          "train_bars",
+          "strategy",
+          "test_start",
+          "test_end",
+          "training_score"
+        ],
+        "title": "Fold"
+      },
+      "Headline": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "publisher": {
+            "type": "string",
+            "title": "Publisher"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "seen_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen At"
+          },
+          "topics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Topics"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "url",
+          "publisher",
+          "published_at",
+          "seen_at",
+          "topics"
+        ],
+        "title": "Headline"
+      },
+      "History": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schema Version",
+            "default": 1
+          },
+          "instrument": {
+            "$ref": "#/components/schemas/Instrument"
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^[\\w .-]{1,64}$",
+            "title": "Source"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fetched At"
+          },
+          "fallback_from": {
+            "items": {
+              "type": "string",
+              "pattern": "^[\\w .-]{1,64}$"
+            },
+            "type": "array",
+            "title": "Fallback From",
+            "default": []
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "current",
+              "stale",
+              "unknown"
+            ],
+            "title": "Quality",
+            "default": "unknown"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "1d"
+            ],
+            "title": "Interval"
+          },
+          "bars": {
+            "items": {
+              "$ref": "#/components/schemas/Bar"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Bars"
+          },
+          "missing_intervals": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Intervals"
+          },
+          "requested": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Requested"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "instrument",
+          "source",
+          "fetched_at",
+          "interval",
+          "bars",
+          "missing_intervals",
+          "requested"
+        ],
+        "title": "History"
+      },
+      "Instrument": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "spot",
+              "equity"
+            ],
+            "title": "Kind"
+          },
+          "market": {
+            "type": "string",
+            "title": "Market"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "volume_unit": {
+            "type": "string",
+            "enum": [
+              "BTC",
+              "shares"
+            ],
+            "title": "Volume Unit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol",
+          "kind",
+          "market",
+          "currency",
+          "volume_unit"
+        ],
+        "title": "Instrument"
+      },
+      "NewsResult": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fetched At"
+          },
+          "fallback_from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fallback From"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Headline"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol",
+          "source",
+          "fetched_at",
+          "fallback_from",
+          "items"
+        ],
+        "title": "NewsResult"
+      },
+      "OrderBook": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schema Version",
+            "default": 1
+          },
+          "instrument": {
+            "$ref": "#/components/schemas/Instrument"
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^[\\w .-]{1,64}$",
+            "title": "Source"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fetched At"
+          },
+          "fallback_from": {
+            "items": {
+              "type": "string",
+              "pattern": "^[\\w .-]{1,64}$"
+            },
+            "type": "array",
+            "title": "Fallback From",
+            "default": []
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "current",
+              "stale",
+              "unknown"
+            ],
+            "title": "Quality",
+            "default": "unknown"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time"
+          },
+          "bids": {
+            "items": {
+              "$ref": "#/components/schemas/PriceLevel"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Bids"
+          },
+          "asks": {
+            "items": {
+              "$ref": "#/components/schemas/PriceLevel"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Asks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "instrument",
+          "source",
+          "fetched_at",
+          "bids",
+          "asks"
+        ],
+        "title": "OrderBook",
+        "description": "An aggregated two-sided snapshot. Quantities are totals at each price."
+      },
+      "PaperCosts": {
+        "properties": {
+          "capital": {
+            "type": "number",
+            "maximum": 10000000000.0,
+            "minimum": 1.0,
+            "title": "Capital",
+            "default": 100000
+          },
+          "allocation_pct": {
+            "type": "number",
+            "maximum": 100.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Allocation Pct",
+            "default": 90
+          },
+          "fee_bps": {
+            "type": "number",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Fee Bps",
+            "default": 10
+          },
+          "slippage_bps": {
+            "type": "number",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Slippage Bps",
+            "default": 5
+          },
+          "stop_loss_pct": {
+            "type": "number",
+            "maximum": 90.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Stop Loss Pct",
+            "default": 6
+          },
+          "max_drawdown_pct": {
+            "type": "number",
+            "maximum": 95.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Drawdown Pct",
+            "default": 15
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PaperCosts"
+      },
+      "Performance": {
+        "properties": {
+          "net_return_pct": {
+            "type": "number",
+            "title": "Net Return Pct"
+          },
+          "benchmark_return_pct": {
+            "type": "number",
+            "title": "Benchmark Return Pct"
+          },
+          "excess_pct": {
+            "type": "number",
+            "title": "Excess Pct"
+          },
+          "max_drawdown_pct": {
+            "type": "number",
+            "title": "Max Drawdown Pct"
+          },
+          "exposure_pct": {
+            "type": "number",
+            "title": "Exposure Pct"
+          },
+          "annual_volatility_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annual Volatility Pct"
+          },
+          "sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharpe"
+          },
+          "sortino": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sortino"
+          },
+          "cagr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cagr Pct"
+          },
+          "calmar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calmar"
+          },
+          "expected_shortfall_95_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Shortfall 95 Pct"
+          },
+          "closed_trades": {
+            "type": "integer",
+            "title": "Closed Trades"
+          },
+          "win_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate Pct"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor"
+          },
+          "fees": {
+            "type": "number",
+            "title": "Fees"
+          },
+          "slippage": {
+            "type": "number",
+            "title": "Slippage"
+          },
+          "turnover": {
+            "type": "number",
+            "title": "Turnover"
+          },
+          "end_equity": {
+            "type": "number",
+            "title": "End Equity"
+          },
+          "open_quantity": {
+            "type": "number",
+            "title": "Open Quantity"
+          },
+          "halted": {
+            "type": "boolean",
+            "title": "Halted"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "net_return_pct",
+          "benchmark_return_pct",
+          "excess_pct",
+          "max_drawdown_pct",
+          "exposure_pct",
+          "annual_volatility_pct",
+          "sharpe",
+          "sortino",
+          "cagr_pct",
+          "calmar",
+          "expected_shortfall_95_pct",
+          "closed_trades",
+          "win_rate_pct",
+          "profit_factor",
+          "fees",
+          "slippage",
+          "turnover",
+          "end_equity",
+          "open_quantity",
+          "halted"
+        ],
+        "title": "Performance"
+      },
+      "PriceLevel": {
+        "properties": {
+          "price": {
+            "type": "number",
+            "maximum": 1000000000000.0,
+            "minimum": 1e-12,
+            "title": "Price"
+          },
+          "size": {
+            "type": "number",
+            "maximum": 1e+18,
+            "minimum": 0.0,
+            "title": "Size",
+            "gt": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "price",
+          "size"
+        ],
+        "title": "PriceLevel"
+      },
+      "Quote": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schema Version",
+            "default": 1
+          },
+          "instrument": {
+            "$ref": "#/components/schemas/Instrument"
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^[\\w .-]{1,64}$",
+            "title": "Source"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fetched At"
+          },
+          "fallback_from": {
+            "items": {
+              "type": "string",
+              "pattern": "^[\\w .-]{1,64}$"
+            },
+            "type": "array",
+            "title": "Fallback From",
+            "default": []
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "current",
+              "stale",
+              "unknown"
+            ],
+            "title": "Quality",
+            "default": "unknown"
+          },
+          "price": {
+            "type": "number",
+            "maximum": 1000000000000.0,
+            "minimum": 1e-12,
+            "title": "Price"
+          },
+          "bid": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000000000.0,
+                "minimum": 1e-12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bid"
+          },
+          "ask": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000000000.0,
+                "minimum": 1e-12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1e+18,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          },
+          "volume_window": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "24h",
+                  "session"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Window"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "change_window": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "24h",
+                  "session"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Window"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "instrument",
+          "source",
+          "fetched_at",
+          "price"
+        ],
+        "title": "Quote"
+      },
+      "ReplayRequest": {
+        "properties": {
+          "ticks": {
+            "items": {
+              "$ref": "#/components/schemas/Tick"
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Ticks"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/TickPlan"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ticks"
+        ],
+        "title": "ReplayRequest"
+      },
+      "ReplayResult": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "paper",
+            "title": "Mode",
+            "default": "paper"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/TickPlan"
+          },
+          "latest": {
+            "$ref": "#/components/schemas/TickView"
+          },
+          "bars": {
+            "items": {
+              "$ref": "#/components/schemas/Bar"
+            },
+            "type": "array",
+            "title": "Bars"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/Fill"
+            },
+            "type": "array",
+            "title": "Fills"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plan",
+          "latest",
+          "bars",
+          "fills"
+        ],
+        "title": "ReplayResult"
+      },
+      "ResearchPlan": {
+        "properties": {
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "trend",
+              "breakout",
+              "reversion",
+              "momentum",
+              "walk_forward"
+            ],
+            "title": "Strategy",
+            "default": "trend"
+          },
+          "fast": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 2.0,
+            "title": "Fast",
+            "default": 10
+          },
+          "slow": {
+            "type": "integer",
+            "maximum": 120.0,
+            "minimum": 10.0,
+            "title": "Slow",
+            "default": 30
+          },
+          "costs": {
+            "$ref": "#/components/schemas/PaperCosts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ResearchPlan"
+      },
+      "ScreenRequest": {
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 101.0,
+            "title": "Limit",
+            "default": 240
+          },
+          "plan": {
+            "$ref": "#/components/schemas/ResearchPlan"
+          },
+          "symbols": {
+            "items": {
+              "type": "string",
+              "maxLength": 24,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Symbols"
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "long",
+              "flat",
+              "all"
+            ],
+            "title": "Target",
+            "default": "all"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbols"
+        ],
+        "title": "ScreenRequest"
+      },
+      "ScreenResult": {
+        "properties": {
+          "ranked": {
+            "items": {
+              "$ref": "#/components/schemas/Selection"
+            },
+            "type": "array",
+            "title": "Ranked"
+          },
+          "excluded": {
+            "items": {
+              "$ref": "#/components/schemas/Exclusion"
+            },
+            "type": "array",
+            "title": "Excluded"
+          },
+          "ranking": {
+            "type": "string",
+            "const": "holdout_excess_pct",
+            "title": "Ranking",
+            "default": "holdout_excess_pct"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ranked",
+          "excluded"
+        ],
+        "title": "ScreenResult"
+      },
+      "Selection": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "holdout_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Holdout Start"
+          },
+          "latest": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "holdout": {
+            "$ref": "#/components/schemas/Performance"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol",
+          "source",
+          "holdout_start",
+          "latest",
+          "holdout"
+        ],
+        "title": "Selection"
+      },
+      "Study": {
+        "properties": {
+          "plan": {
+            "$ref": "#/components/schemas/ResearchPlan"
+          },
+          "history": {
+            "$ref": "#/components/schemas/History"
+          },
+          "first_execution": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Execution"
+          },
+          "holdout_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Holdout Start"
+          },
+          "periods_per_year": {
+            "type": "number",
+            "title": "Periods Per Year"
+          },
+          "latest": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/Comparison"
+            },
+            "type": "array",
+            "title": "Results"
+          },
+          "curve": {
+            "items": {
+              "$ref": "#/components/schemas/CurvePoint"
+            },
+            "type": "array",
+            "title": "Curve"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/Fill"
+            },
+            "type": "array",
+            "title": "Fills"
+          },
+          "folds": {
+            "items": {
+              "$ref": "#/components/schemas/Fold"
+            },
+            "type": "array",
+            "title": "Folds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plan",
+          "history",
+          "first_execution",
+          "holdout_start",
+          "periods_per_year",
+          "latest",
+          "results",
+          "curve",
+          "fills",
+          "folds"
+        ],
+        "title": "Study"
+      },
+      "StudyRequest": {
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 101.0,
+            "title": "Limit",
+            "default": 240
+          },
+          "plan": {
+            "$ref": "#/components/schemas/ResearchPlan"
+          },
+          "symbol": {
+            "type": "string",
+            "maxLength": 24,
+            "minLength": 1,
+            "title": "Symbol"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[\\w .-]{1,64}$",
+            "title": "Provider",
+            "default": "auto"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "1d"
+            ],
+            "title": "Interval",
+            "default": "1d"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol"
+        ],
+        "title": "StudyRequest"
+      },
+      "Sweep": {
+        "properties": {
+          "filled": {
+            "type": "number",
+            "title": "Filled"
+          },
+          "unfilled": {
+            "type": "number",
+            "title": "Unfilled"
+          },
+          "notional": {
+            "type": "number",
+            "title": "Notional"
+          },
+          "levels_used": {
+            "type": "integer",
+            "title": "Levels Used"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete"
+          },
+          "average_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Price"
+          },
+          "impact_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Impact Bps"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "filled",
+          "unfilled",
+          "notional",
+          "levels_used",
+          "complete",
+          "average_price",
+          "impact_bps"
+        ],
+        "title": "Sweep"
+      },
+      "Tick": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "maxLength": 24,
+            "minLength": 1,
+            "title": "Symbol"
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^[\\w .-]{1,64}$",
+            "title": "Source"
+          },
+          "trade_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Trade Id"
+          },
+          "event_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Event Time"
+          },
+          "price": {
+            "type": "number",
+            "maximum": 1000000000000.0,
+            "minimum": 1e-12,
+            "title": "Price"
+          },
+          "size": {
+            "type": "number",
+            "maximum": 1e+18,
+            "minimum": 0.0,
+            "title": "Size",
+            "gt": 0
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell",
+              "unknown"
+            ],
+            "title": "Side"
+          },
+          "bid": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000000000.0,
+                "minimum": 1e-12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bid"
+          },
+          "ask": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000000000.0,
+                "minimum": 1e-12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol",
+          "source",
+          "trade_id",
+          "event_time",
+          "price",
+          "size",
+          "side"
+        ],
+        "title": "Tick",
+        "description": "A single trade. Side always refers to the aggressor."
+      },
+      "TickPlan": {
+        "properties": {
+          "costs": {
+            "$ref": "#/components/schemas/PaperCosts"
+          },
+          "bucket_seconds": {
+            "type": "integer",
+            "enum": [
+              1,
+              5,
+              15,
+              60
+            ],
+            "title": "Bucket Seconds",
+            "default": 5
+          },
+          "lookback": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 3.0,
+            "title": "Lookback",
+            "default": 30
+          },
+          "min_move_bps": {
+            "type": "number",
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Min Move Bps",
+            "default": 3
+          },
+          "min_imbalance": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Min Imbalance",
+            "default": 0.25
+          },
+          "max_spread_bps": {
+            "type": "number",
+            "maximum": 1000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Spread Bps",
+            "default": 20
+          },
+          "latency_ms": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "default": 100
+          },
+          "cooldown_ms": {
+            "type": "integer",
+            "maximum": 60000.0,
+            "minimum": 0.0,
+            "title": "Cooldown Ms",
+            "default": 1000
+          },
+          "max_lag_ms": {
+            "type": "integer",
+            "maximum": 60000.0,
+            "minimum": 100.0,
+            "title": "Max Lag Ms",
+            "default": 5000
+          },
+          "max_entries_per_minute": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Max Entries Per Minute",
+            "default": 6
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TickPlan"
+      },
+      "TickStats": {
+        "properties": {
+          "accepted": {
+            "type": "integer",
+            "title": "Accepted"
+          },
+          "duplicate": {
+            "type": "integer",
+            "title": "Duplicate"
+          },
+          "late": {
+            "type": "integer",
+            "title": "Late"
+          },
+          "stale": {
+            "type": "integer",
+            "title": "Stale"
+          },
+          "gaps": {
+            "type": "integer",
+            "title": "Gaps"
+          },
+          "blocked": {
+            "type": "integer",
+            "title": "Blocked"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "accepted",
+          "duplicate",
+          "late",
+          "stale",
+          "gaps",
+          "blocked"
+        ],
+        "title": "TickStats"
+      },
+      "TickView": {
+        "properties": {
+          "tick": {
+            "$ref": "#/components/schemas/Tick"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/TickStats"
+          },
+          "lag_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lag Ms"
+          },
+          "return_bps": {
+            "type": "number",
+            "title": "Return Bps"
+          },
+          "imbalance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imbalance"
+          },
+          "spread_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread Bps"
+          },
+          "vwap": {
+            "type": "number",
+            "title": "Vwap"
+          },
+          "signal": {
+            "type": "string",
+            "enum": [
+              "warmup",
+              "long",
+              "flat",
+              "hold",
+              "halted"
+            ],
+            "title": "Signal"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "buy",
+                  "sell"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending"
+          },
+          "equity": {
+            "type": "number",
+            "title": "Equity"
+          },
+          "drawdown_pct": {
+            "type": "number",
+            "title": "Drawdown Pct"
+          },
+          "quantity": {
+            "type": "number",
+            "title": "Quantity"
+          },
+          "fees": {
+            "type": "number",
+            "title": "Fees"
+          },
+          "fill": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fill"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "closed_bar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Bar"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tick",
+          "stats",
+          "lag_ms",
+          "return_bps",
+          "imbalance",
+          "spread_bps",
+          "vwap",
+          "signal",
+          "pending",
+          "equity",
+          "drawdown_pct",
+          "quantity",
+          "fees",
+          "fill",
+          "closed_bar"
+        ],
+        "title": "TickView"
+      },
       "RootResponse": {
         "type": "object",
         "properties": {

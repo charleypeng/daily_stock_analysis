@@ -20,6 +20,8 @@ from data_provider.market_feed import (
     History,
     Instrument,
     Interval,
+    OrderBook,
+    PriceLevel,
     Quote,
     Tick,
     utc_now,
@@ -27,7 +29,9 @@ from data_provider.market_feed import (
 
 
 def _spec(name: str, limit: int) -> FeedSpec:
-    return FeedSpec(id=name, kind="spot", intervals=tuple(SECONDS), max_bars=limit, streaming=True, requires_key=False)
+    return FeedSpec(
+        id=name, kind="spot", intervals=tuple(SECONDS), max_bars=limit, streaming=True, depth=True, requires_key=False
+    )
 
 
 def _time(epoch) -> datetime:
@@ -71,6 +75,34 @@ class BitcoinFeed:
             return response.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise FeedUnavailable("Exchange request failed") from exc
+
+    def _depth(self, levels: int):
+        raise NotImplementedError
+
+    def book(self, asset: Instrument, levels: int) -> OrderBook:
+        self._validate(asset)
+        if not 1 <= levels <= 50:
+            raise ValueError("Invalid depth")
+        try:
+            bids, asks, timestamp = self._depth(levels)
+
+            def ladder(rows):
+                return tuple(PriceLevel(price=price, size=size) for price, size, *_ in rows[:levels])
+
+            book = OrderBook(
+                instrument=asset,
+                source=self.spec.id,
+                fetched_at=self.clock(),
+                event_time=timestamp,
+                bids=ladder(bids),
+                asks=ladder(asks),
+            )
+            if book.event_time is None:
+                return book
+            lag = (book.fetched_at - book.event_time).total_seconds()
+            return book.model_copy(update={"quality": "stale" if lag > 10 else "current"})
+        except (ValueError, KeyError, IndexError, TypeError, OverflowError, OSError) as exc:
+            raise FeedUnavailable("Invalid order book") from exc
 
     def _ticker(self) -> dict:
         raise NotImplementedError
@@ -164,6 +196,13 @@ class Coinbase(BitcoinFeed):
     stream_url = "wss://ws-feed.exchange.coinbase.com"
     subscribe = {"type": "subscribe", "product_ids": [BITCOIN], "channels": ["matches", "heartbeat"]}
 
+    def _depth(self, levels):
+        data = self._read("/book", level=2)
+        if data.get("auction_mode"):
+            raise FeedUnavailable("Market in auction")
+        # Level 2 sizes are already aggregated. Do not multiply by order count.
+        return data["bids"], data["asks"], data.get("time")
+
     def _ticker(self):
         data = self._read("/ticker")
         return dict(
@@ -210,6 +249,11 @@ class Kraken(BitcoinFeed):
             raise FeedUnavailable("Kraken request rejected")
         return response["result"]["XXBTZUSD"]
 
+    def _depth(self, levels):
+        data = self._result("/Depth", count=levels)
+        # Per-level update times do not describe the time of the whole snapshot.
+        return data["bids"], data["asks"], None
+
     def _ticker(self):
         data = self._result("/Ticker")
         return dict(price=data["c"][0], bid=data["b"][0], ask=data["a"][0], volume=data["v"][1])
@@ -244,6 +288,11 @@ class Bitstamp(BitcoinFeed):
     endpoint = "https://www.bitstamp.net/api/v2"
     stream_url = "wss://ws.bitstamp.net"
     subscribe = {"event": "bts:subscribe", "data": {"channel": "live_trades_btcusd"}}
+
+    def _depth(self, levels):
+        data = self._read("/order_book/btcusd/", group=1)
+        seconds, micros = divmod(int(data["microtimestamp"]), 1_000_000)
+        return data["bids"], data["asks"], _time(seconds).replace(microsecond=micros)
 
     def _ticker(self):
         data = self._read("/ticker/btcusd/")

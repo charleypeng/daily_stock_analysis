@@ -111,6 +111,33 @@ class Quote(Observation):
         return self
 
 
+class PriceLevel(Contract):
+    price: Price
+    size: Annotated[Size, Field(gt=0)]
+
+
+class OrderBook(Observation):
+    """An aggregated two-sided snapshot. Quantities are totals at each price."""
+
+    event_time: Instant | None = None
+    bids: tuple[PriceLevel, ...] = Field(min_length=1, max_length=50)
+    asks: tuple[PriceLevel, ...] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def validate_ladder(self):
+        if self.bids[0].price >= self.asks[0].price:
+            raise ValueError("Crossed or locked book")
+        if any(a.price <= b.price for a, b in zip(self.bids, self.bids[1:])):
+            raise ValueError("Expected strictly descending bids")
+        if any(a.price >= b.price for a, b in zip(self.asks, self.asks[1:])):
+            raise ValueError("Expected strictly ascending asks")
+        if self.event_time and (self.event_time - self.fetched_at).total_seconds() > 5:
+            raise ValueError("Book time is in the future")
+        if self.quality == "current" and self.event_time is None:
+            raise ValueError("Missing snapshot timestamp")
+        return self
+
+
 class History(Observation):
     interval: Interval
     bars: tuple[Bar, ...] = Field(min_length=1, max_length=1000)
@@ -163,6 +190,7 @@ class FeedSpec(Contract):
     intervals: tuple[Interval, ...]
     max_bars: int = Field(ge=1, le=1000)
     streaming: bool
+    depth: bool = False
     requires_key: bool | None = None
 
 
@@ -178,3 +206,7 @@ class MarketFeed(Protocol):
     def history(self, asset: Instrument, interval: Interval, limit: int) -> History: ...
 
     def trades(self, asset: Instrument) -> AsyncIterator[Tick]: ...
+
+
+class DepthFeed(MarketFeed, Protocol):
+    def book(self, asset: Instrument, levels: int) -> OrderBook: ...
