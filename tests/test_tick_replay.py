@@ -1,6 +1,7 @@
 """Tick chronology, cancellation, bounded reconnection and trade risk checks."""
 
 import asyncio
+import math
 from contextlib import aclosing
 from datetime import datetime, timedelta, timezone
 
@@ -81,11 +82,49 @@ def test_spread_unknown_side_and_latency_guards():
     assert engine.on_trade(event(5)).fill.side == "buy"
 
 
+@pytest.mark.parametrize("side", ["buy", "sell"])
+def test_fractional_volume_leaving_an_unknown_window_cannot_signal(side):
+    plan = TickPlan(lookback=3, latency_ms=50)
+    ticks = [
+        event(i, price, side=side if i < 2 else "unknown").model_copy(update={"size": volume})
+        for i, (price, volume) in enumerate([(100, 0.1), (100, 0.2), (100, 1), (100, 1), (101, 1), (102, 1)])
+    ]
+    engine = TickEngine(plan)
+    views = [engine.on_trade(tick) for tick in ticks]
+    assert views[3].imbalance == (1 if side == "buy" else -1)
+    assert all(view.imbalance is None and view.signal == "hold" and not view.pending for view in views[4:])
+    result = replay(ReplayRequest(ticks=ticks, plan=plan))
+    assert not result.fills and result.latest.imbalance is None and result.metrics.unknown_volume == 4
+    assert engine.on_trade(event(6, price=102, side="sell")).imbalance == -1
+
+
+@pytest.mark.parametrize("width", [3, 30, 500])
+def test_volume_and_flow_depend_only_on_current_window_even_after_large_prints(width):
+    engine = TickEngine(TickPlan(lookback=width))
+    for cycle in range(3):
+        start = (width + 1) * cycle
+        engine.on_trade(event(start, 70000).model_copy(update={"size": 3.7}))
+        small = []
+        for offset in range(1, width + 1):
+            small.append(
+                event(start + offset, 60000 + offset, side="buy" if offset % 3 else "sell").model_copy(
+                    update={"size": 1e-8}
+                )
+            )
+            view = engine.on_trade(small[-1])
+        assert view.vwap == pytest.approx(math.fsum(t.price for t in small) / width, abs=1e-8)
+        assert view.imbalance == pytest.approx((width - 2 * (width // 3)) / width, abs=1e-12)
+    # A gap must clear both parts of the rolling aggregate, including when only
+    # one new print has been accepted after the interruption.
+    resumed = engine.on_trade(event(10000, 25000, side="unknown"))
+    assert resumed.vwap == 25000 and resumed.imbalance is None and resumed.stats.gaps == 1
+
+
 def test_long_running_queues_are_bounded():
     engine = TickEngine(TickPlan(lookback=5))
     for i in range(9000):
         engine.on_trade(event(i, price=100))
-    assert len(engine._window) == 5 and len(engine._seen) == 8192
+    assert len(engine._window) == 5 and len(engine._suffixes) < 5 and len(engine._seen) == 8192
     assert engine.latest.vwap == pytest.approx(100)
 
 
