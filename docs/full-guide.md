@@ -469,7 +469,7 @@ Flex Web Service token 只能下载预先配置的 Flex 报表，不能下单、
 | `LONGBRIDGE_*`（可选） | 见官方 [环境变量](https://open.longbridge.com/zh-CN/docs/getting-started#环境变量)；另有 `LONGBRIDGE_STATIC_INFO_TTL_SECONDS` 与 `LONGBRIDGE_CONNECTION_COOLDOWN_SECONDS` | - | 可选 |
 | `ENABLE_REALTIME_QUOTE` | 启用实时行情（关闭后使用历史收盘价分析） | `true` | 可选 |
 | `ENABLE_REALTIME_TECHNICAL_INDICATORS` | 盘中实时技术面：启用时用实时价计算 MA5/MA10/MA20 与多头排列（Issue #234）；关闭则用昨日收盘 | `true` | 可选 |
-| `ENABLE_CHIP_DISTRIBUTION` | 启用筹码分布分析。报告「运行状态」按来源说明权限、断连、冷却、未配置或数据不足。连续两次连接失败后该来源暂停 60 秒，仍尝试其他来源。同次分析的 Agent 可复用同一标的、同一交易日的有效预取结果。接口不稳定，云端部署建议关闭。GitHub Actions 用户需在 Repository Variables 中设置 `ENABLE_CHIP_DISTRIBUTION=true` 方可启用；workflow 默认关闭。 | `true` | 可选 |
+| `ENABLE_CHIP_DISTRIBUTION` | 启用筹码分布分析。报告「运行状态」按来源说明权限、断连、冷却、未配置或数据不足。连续两次连接失败后该来源暂停 60 秒，仍尝试其他来源。分析已确定目标交易日时，会核对筹码日期。日期缺失或不符时继续尝试其他来源，均不匹配时不使用筹码。同次分析的 Agent 可复用同一标的、同一交易日的有效预取结果。接口不稳定，云端部署建议关闭。GitHub Actions 用户需在 Repository Variables 中设置 `ENABLE_CHIP_DISTRIBUTION=true` 方可启用；workflow 默认关闭。 | `true` | 可选 |
 | `ENABLE_EASTMONEY_PATCH` | 东财接口补丁：东财接口频繁失败（如 RemoteDisconnected、连接被关闭）时建议设为 `true`，注入 NID 令牌与随机 User-Agent 以降低被限流概率 | `false` | 可选 |
 | `REALTIME_SOURCE_PRIORITY` | 实时行情源优先级，逗号分隔；Actions 未设置此 Variable 时保留空值，由运行时按已配置的 Key 自动选择 TickPlus / Tushare / 免费源；显式配置保持用户顺序。需要显式加入 `tickflow` 才会使用 TickFlow 实时行情。 | 见 `.env.example` | 可选 |
 | `ENABLE_FUNDAMENTAL_PIPELINE` | 基本面聚合总开关；关闭时仅返回 `not_supported` 块，不改变原分析链路 | `true` | 可选 |
@@ -2067,8 +2067,11 @@ A: 检查是否启用了 Actions，以及 cron 表达式是否正确（注意是
 ## Agent 工具数据缓存与持久化
 
 - `get_daily_history` 会先尝试复用本地 `stock_daily` 日线缓存；缓存新鲜且至少覆盖首页默认的 30 条记录时，不再重复请求外部数据源。
-- `get_daily_history` 的 `volume_ratio` 在前期均量非正、无法计算时为 `null`（首根日线仍为 `1.0`）。趋势分析的五日量比缺少有效分母时也返回空值，避免误判为缩量；前期均量为正且当日成交量为零时，量比仍为零。美股常规交易时段盘中（未完成日线）不再用当日累计成交量直接除以过去 5 个完整交易日均量，而是按 XNYS 交易日历将当日已完成 5 分钟 K 线与前 5 个符合条件的常规交易日同一开盘后时间窗口对齐计算盘中同期量比（RVOL at Time，当对齐截止时刻晚于提前收盘日收盘时刻时自动跳过该日）；开盘不足 5 分钟或分钟数据缺失时显式标记「盘中量能无法判断」并跳过 15 分技术量能评分，盘后与非交易时段保持完整日线口径。旧缓存中已有的有限量比保留原值。首次读取与命中缓存时，缺失的日涨跌幅（例如长桥首根日线的 `pct_chg`）均返回 `null`。价格或成交量恒定时，`get_volume_analysis` 的量价相关系数返回 `null`，其余指标照常返回。
-- 当历史数据不足以计算任何一条所请求的均线时，`calculate_ma` 的 `ma_alignment` 返回“数据不足”，`total_ma_count` 为 0。
+- 日线缓存区分真实零成交和缺失成交量。缺失日仍保留价格，依赖该日成交量的完整窗口指标显示为不可用。SQLite 启动时为 `stock_daily` 补充可空的 `volume_provenance` 和 `ohlc_provenance` 列，旧数据不回填。历史占位零值无法自动还原，需重新获取对应日线。回退到旧版时可保留这两列。
+- `get_daily_history` 的 `volume_ratio` 在前期均量非正、无法计算时为 `null`（首根日线有有效成交量时为 `1.0`，成交量缺失或为负时为 `null`）。趋势分析的五日量比缺少有效分母时也返回空值，避免误判为缩量；前期均量为正且当日成交量为零时，量比仍为零。美股常规交易时段盘中（未完成日线）不再用当日累计成交量直接除以过去 5 个完整交易日均量，而是按 XNYS 交易日历将当日已完成 5 分钟 K 线与前 5 个符合条件的常规交易日同一开盘后时间窗口对齐计算盘中同期量比（RVOL at Time，当对齐截止时刻晚于提前收盘日收盘时刻时自动跳过该日）；开盘不足 5 分钟或分钟数据缺失时显式标记「盘中量能无法判断」并跳过 15 分技术量能评分，盘后与非交易时段保持完整日线口径。旧缓存中已有的有限量比保留原值。首次读取与命中缓存时，缺失的日涨跌幅（例如长桥首根日线的 `pct_chg`）均返回 `null`。价格或成交量恒定时，`get_volume_analysis` 的量价相关系数返回 `null`，其余指标照常返回。
+- `calculate_ma` 默认请求 250 个交易日。自定义均线周期且省略 `days` 时，按最长周期取数，至少请求 120 个交易日。显式指定 `days` 可限制窗口。缓存或首个数据源历史不足时，会尝试其他可用来源。均线从最近一根日线向前计算连续有效收盘价的条数，量化因子统计窗口内有效收盘价的总数。优先使用满足要求的单一来源，均不足时选有效条数更多的序列，同等覆盖时取较新结果。请查看 `data_date` 和 `is_stale` 确认数据日期。
+- 日线缓存通过 `stock_daily_close_gap` 单独保存行情源明确返回但缺少收盘价的日期。补齐行情后相应标记会清除。升级前缓存中已被过滤的日期需要重新取数才可识别，周末和停牌日不会自动算作缺值。
+- 历史不足或窗口内缺少收盘价时，对应均线返回 `null`，不参与排列判断。没有可计算的均线时，`ma_alignment` 返回“数据不足”，`total_ma_count` 为 0。
 - `get_volume_analysis` 计算上涨日和下跌日均量时排除平盘日和缺少前收盘价的首日。只有窗口内同时出现上涨日和下跌日，才会比较两组均量。
 - 当 Agent 请求的天数多于本地缓存记录数时，工具会返回实际可用记录，并通过 `partial_cache=true`、`requested_days`、`actual_records` 标明这是部分缓存命中。
 - 缓存缺失或过期时，工具仍会按原逻辑从数据源获取日线数据；获取成功后会 best-effort 写回 `stock_daily`，保存失败不会阻断 Agent 回复。
