@@ -363,6 +363,10 @@ For the notification baseline, diagnostics, and deployment notes, see [Notificat
 
 > Behavior note: Search and social sentiment are optional enhancement services. If either service fails to initialize, the system logs a warning and degrades gracefully by skipping that stage without blocking the core analysis flow.
 
+### Checking news evidence
+
+**Further reading** may include later searches or matches from saved reports. Expand **Run Status** to distinguish the initial inputs from later Agent searches and the evidence sent to the final model. If the intelligence stage produces no usable opinion, synthesis can still receive dated summaries from the same run, subject and recency window. Delivery does not establish which articles influenced the model. Older reports retain unknown states where evidence was never recorded.
+
 ### IBKR Portfolio Import Configuration
 
 | Variable | Description | Default | Required |
