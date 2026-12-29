@@ -352,22 +352,34 @@ For a constrained `512M` deployment, set `MAX_WORKERS=1`, start only one of `ser
 
 ---
 
-## Quick Migration
+## Quick Migration, Backup and Disaster Recovery
 
-Migrate from one server to another:
+### Online snapshot and verification
+
+Run `scripts/stock_backup.py` from a matching checkout on the host mounting the SQLite file. The script needs only the Python standard library and never reads `.env`. Explicitly set `DB` to the active `DATABASE_PATH`, `BACKUP_ROOT` to a private encrypted volume outside the checkout, and `RESTORE_ROOT` to a separate restore parent. Both parents must exist. These are shell variables for the example only.
 
 ```bash
-# Source server: Package
-cd /opt/stock-analyzer
-tar -czvf stock-analyzer-backup.tar.gz .env data/ logs/ reports/
-
-# Target server: Deploy
-mkdir -p /opt/stock-analyzer
-cd /opt/stock-analyzer
-git clone <your-repo-url> .
-tar -xzvf stock-analyzer-backup.tar.gz
-docker-compose -f ./docker/docker-compose.yml up -d
+umask 077
+: "${DB:?set DB}" "${BACKUP_ROOT:?set BACKUP_ROOT}" "${RESTORE_ROOT:?set RESTORE_ROOT}"
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+snap="$BACKUP_ROOT/$stamp"
+python scripts/stock_backup.py create --db "$DB" --output "$snap"
+# Store manifest_sha256 separately. Set DIGEST from that trusted record.
+python scripts/stock_backup.py verify --snapshot "$snap" --manifest-sha256 "${DIGEST:?set DIGEST}" --max-age-hours 24
+python scripts/stock_backup.py restore --snapshot "$snap" --manifest-sha256 "$DIGEST" --output "$RESTORE_ROOT/$stamp"
 ```
+
+- [SQLite online backup](https://sqlite.org/backup.html) includes committed WAL frames, ledger history, costs, analyses, conversations, ledger revision tables and triggers. Never copy just the main file of a running instance. The copy deadline is 120 seconds by default, adjustable with `--timeout`. Pause writers if sustained traffic prevents completion.
+- The new directory contains `stock_analysis.db` and a final `manifest.json` marker. POSIX permissions are 0700 and 0600 for directories and files respectively. Set equivalent access controls on other systems. Verification checks size, SHA-256, [database integrity and foreign keys](https://www.sqlite.org/pragma.html#pragma_integrity_check), application counts and version. Failure exits nonzero. Discard incomplete snapshots. Treat receipts containing UTC times, elapsed time, size, digest and counts as sensitive. Age is measured from the start. Keep clocks synchronized.
+- Snapshots are plaintext. A digest detects changes. Tamper detection depends on retaining a separate trusted receipt. Encrypt copies before offsite or immutable storage. Keep data out of Git, logs and public CI artifacts. Archive the matching software version, strategies and custom configuration separately. Snapshots exclude `.env`, secrets, administrator credentials, session keys, OAuth caches, logs, standalone reports and external memory stores. Use a separate secret manager and the recovery procedures for each external system.
+- Suggested targets are a 24 hour RPO and a 60 minute RTO. Use hourly snapshots during active trading and extra snapshots before upgrades or large imports. Invoke from an existing scheduler. Monitor exit codes, latest successful checks and free space independently. Keep seven daily, four weekly and three monthly generations. Retain at least three copies on two media with one offline and offsite. Restore monthly in a new directory and measure actual recovery time. The tool does not schedule jobs or prune backups.
+
+### Failover and rollback
+
+1. Isolate the failed instance. Pause schedulers, writers, imports, notifications, agents and inbound callbacks. Preserve the original volume and software version. Select a verified pre-incident snapshot and check the acceptable data gap.
+2. Restore into a fresh directory. No existing database is overwritten or service started. Use the same software version in an isolated environment without outbound traffic. Verify `/health`, history, trade counts, positions, costs, recent ledger activity and pending work. Never mix in old `-wal`, `-shm` or session key files. Reinitialize administrator credentials and verify login before public access.
+3. With all writers stopped, point `DATABASE_PATH` at the new database. Default Compose binds the host `data/` directory. Switch the entire volume and verify container ownership. Quit the desktop app first. GitHub Actions workspaces are ephemeral. Use the database vendor's native consistent backup tools for other storage engines.
+4. Reconcile broker statements, trade receipts, message IDs and external memory since the recovery point. Discard previous confirmations. Verify read-only access first. Resume one writer, then scheduling, then callbacks. If checks fail, stop writers and switch back to the original version and preserved volume. Export and reconcile any new writes before switching back.
 
 ---
 
