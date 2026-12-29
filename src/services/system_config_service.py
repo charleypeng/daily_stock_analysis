@@ -305,6 +305,7 @@ class SystemConfigService:
     }
     _SERVER_MASKED_CONFIG_KEYS: Set[str] = {
         "AWS_BEARER_TOKEN_BEDROCK",
+        "MAGPIE_MCP_API_KEY",
         "LLM_HERMES_API_KEY",
         "LLM_HERMES_API_KEYS",
         "LLM_HERMES_EXTRA_HEADERS",
@@ -562,6 +563,8 @@ class SystemConfigService:
             llm_channel_match = cls._WEB_SETTINGS_LLM_CHANNEL_SUPPORT_KEY_RE.match(key)
             if (
                 key in registered_keys
+                or key in {"MAGPIE_MCP_URL", "MAGPIE_MCP_API_KEY", "MAGPIE_MEMORY_PROJECT",
+                           "MAGPIE_MEMORY_TRANSPORT", "MAGPIE_MEMORY_PORTFOLIO", "AGENT_ROLE_POLICY"}
                 or (llm_channel_match and llm_channel_match.group(1) in channel_names)
             ):
                 runtime_map[key] = "" if raw_value is None else str(raw_value)
@@ -3365,6 +3368,37 @@ class SystemConfigService:
                     mask_token=mask_token,
                 )
             )
+
+        # Only the server operator can authorize personal exports or change
+        # their destination. API callers can still submit unchanged settings.
+        server_only = {
+            "MAGPIE_MEMORY_PROJECT", "MAGPIE_MEMORY_PORTFOLIO", "MAGPIE_MEMORY_TRANSPORT", "AGENT_ROLE_POLICY",
+        }
+        if display_config_map.get("MAGPIE_MEMORY_PROJECT", runtime_config_map.get("MAGPIE_MEMORY_PROJECT")):
+            server_only.update({"MAGPIE_MCP_URL", "MAGPIE_MCP_API_KEY"})
+        for key in sorted(server_only & updated_map.keys()):
+            if updated_map[key] != display_config_map.get(key, runtime_config_map.get(key, "")):
+                issues.append({
+                    "key": key, "code": "server_only", "severity": "error",
+                    "message": "Configure personal memory and role permissions on the server.",
+                })
+        if {"MAGPIE_MCP_URL", "MAGPIE_MCP_API_KEY"} & updated_map.keys():
+            from src.agent.magpie_mcp import valid_endpoint
+
+            url = effective_map.get("MAGPIE_MCP_URL", "").strip()
+            key = effective_map.get("MAGPIE_MCP_API_KEY", "").strip()
+            old_url = display_config_map.get("MAGPIE_MCP_URL", runtime_config_map.get("MAGPIE_MCP_URL", ""))
+            if url and key and not (valid_endpoint(url, key) or valid_endpoint(url, key, service="memory")):
+                issues.append({
+                    "key": "MAGPIE_MCP_URL", "code": "invalid_magpie_endpoint", "severity": "error",
+                    "message": "Use a dedicated Magpie search or memory endpoint and a separate credential.",
+                })
+            elif url and key and url != old_url and "MAGPIE_MCP_API_KEY" not in updated_map:
+                # A masked saved credential must not follow a change of destination.
+                issues.append({
+                    "key": "MAGPIE_MCP_API_KEY", "code": "missing_dependency", "severity": "error",
+                    "message": "Re-enter the MCP credential when changing the Magpie endpoint.",
+                })
 
         issues.extend(self._validate_cross_field(effective_map=effective_map, updated_keys=set(updated_map.keys())))
         return issues

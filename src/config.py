@@ -1474,6 +1474,11 @@ class Config:
     vision_provider_priority: str = "gemini,anthropic,openai"
 
     # === 搜索引擎配置（支持多 Key 负载均衡）===
+    magpie_mcp_url: str = field(default="", repr=False)
+    magpie_mcp_api_key: str = field(default="", repr=False)
+    magpie_memory_project: str = field(default="", repr=False)
+    magpie_memory_transport: str = "http"
+    magpie_memory_portfolio: bool = False
     anspire_api_keys: List[str] = field(default_factory=list)  # Anspire Search API Keys
     bocha_api_keys: List[str] = field(default_factory=list)  # Bocha API Keys
     minimax_api_keys: List[str] = field(default_factory=list)  # MiniMax API Keys
@@ -1509,6 +1514,7 @@ class Config:
     agent_skill_dir: Optional[str] = None
     agent_nl_routing: bool = False  # Enable natural language routing in bot dispatcher
     agent_arch: str = "single"     # Agent architecture: 'single' (legacy) or 'multi' (orchestrator)
+    agent_role_policy: str = field(default="", repr=False)
     agent_orchestrator_mode: str = "standard"  # Orchestrator mode: quick/standard/full/specialist
     agent_orchestrator_timeout_s: int = 600  # Cooperative timeout budget for the whole multi-agent pipeline
     agent_technical_agent_timeout_s: float = 0
@@ -2427,6 +2433,11 @@ class Config:
                 or ""
             ),
             vision_provider_priority=os.getenv('VISION_PROVIDER_PRIORITY', 'gemini,anthropic,openai'),
+            magpie_mcp_url=os.getenv("MAGPIE_MCP_URL", "").strip(),
+            magpie_mcp_api_key=os.getenv("MAGPIE_MCP_API_KEY", "").strip(),
+            magpie_memory_project=os.getenv("MAGPIE_MEMORY_PROJECT", "").strip(),
+            magpie_memory_transport=os.getenv("MAGPIE_MEMORY_TRANSPORT", "http").strip().lower(),
+            magpie_memory_portfolio=os.getenv("MAGPIE_MEMORY_PORTFOLIO", "").strip().lower() == "true",
             anspire_api_keys=anspire_api_keys,
             bocha_api_keys=bocha_api_keys,
             minimax_api_keys=minimax_api_keys,
@@ -2486,6 +2497,7 @@ class Config:
             agent_skill_dir=os.getenv('AGENT_SKILL_DIR') or os.getenv('AGENT_STRATEGY_DIR'),
             agent_nl_routing=os.getenv('AGENT_NL_ROUTING', 'false').lower() == 'true',
             agent_arch=os.getenv('AGENT_ARCH', 'single').lower(),
+            agent_role_policy=os.getenv("AGENT_ROLE_POLICY", "").strip(),
             agent_orchestrator_mode=os.getenv('AGENT_ORCHESTRATOR_MODE', 'standard').lower(),
             agent_orchestrator_timeout_s=parse_env_int(
                 os.getenv('AGENT_ORCHESTRATOR_TIMEOUT_S'),
@@ -3780,7 +3792,7 @@ class Config:
         return bool(self.searxng_base_urls) or bool(self.searxng_public_instances_enabled)
 
     def has_search_capability_enabled(self) -> bool:
-        """Whether any search provider is configured or SearXNG fallback is enabled."""
+        """Whether global search is configured. Agent-only stock tools are scoped separately."""
         return bool(
             self.anspire_api_keys
             or self.bocha_api_keys
@@ -3873,6 +3885,39 @@ class Config:
             primary environment variable / field name it relates to.
         """
         issues: List[ConfigIssue] = []
+
+        if (self.magpie_mcp_url or self.magpie_mcp_api_key
+                or (self.magpie_memory_project and self.magpie_memory_transport == "http")):
+            from src.agent.magpie_mcp import valid_endpoint
+
+            if not (valid_endpoint(self.magpie_mcp_url, self.magpie_mcp_api_key) or
+                    valid_endpoint(self.magpie_mcp_url, self.magpie_mcp_api_key, service="memory")):
+                issues.append(ConfigIssue(
+                    severity="warning",
+                    message="Magpie MCP 已停用，请检查搜索或记忆专用端点和凭据。",
+                    field="MAGPIE_MCP_URL",
+                ))
+        if self.magpie_memory_project or self.magpie_memory_portfolio:
+            from src.agent.magpie_mcp import valid_memory_project
+
+            if not valid_memory_project(self.magpie_memory_project):
+                issues.append(ConfigIssue(
+                    severity="warning", message="请指定 Magpie Memory 已识别的项目键。",
+                    field="MAGPIE_MEMORY_PROJECT",
+                ))
+            if self.magpie_memory_transport not in ("http", "stdio"):
+                issues.append(ConfigIssue(
+                    severity="warning", message="Magpie Memory 只支持 http 或 stdio。",
+                    field="MAGPIE_MEMORY_TRANSPORT",
+                ))
+
+        if self.agent_arch == "multi" and self.agent_role_policy:
+            from src.agent.role_policy import parse_role_policy
+
+            try:
+                parse_role_policy(self)
+            except ValueError as exc:
+                issues.append(ConfigIssue(severity="error", message=str(exc), field="AGENT_ROLE_POLICY"))
 
         # --- Stock list ---
         if not self.stock_list:
@@ -4247,7 +4292,7 @@ class Config:
         if not self.has_search_capability_enabled():
             issues.append(ConfigIssue(
                 severity="info",
-                message="未配置搜索引擎能力 (Bocha/MiniMax/Tavily/Brave/SerpAPI/SearXNG)，新闻搜索功能将不可用",
+                message="未配置内建搜索引擎 (Anspire/Bocha/MiniMax/Tavily/Brave/SerpAPI/SearXNG)，常规新闻搜索不可用",
                 field="BOCHA_API_KEYS",
             ))
 

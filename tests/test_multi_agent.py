@@ -3342,7 +3342,8 @@ class TestResearchAgentFilteredRegistry(unittest.TestCase):
         )
         agent = ResearchAgent(tool_registry=MagicMock(), llm_adapter=llm_adapter)
 
-        result = agent._decompose_query("分析 600519", {"stock_code": "600519"})
+        with patch("src.agent.runner._persist_usage"):
+            result = agent._decompose_query("分析 600519", {"stock_code": "600519"})
 
         self.assertEqual(result["questions"], ["Q1", "Q2"])
         llm_adapter.call_text.assert_called_once()
@@ -3358,11 +3359,12 @@ class TestResearchAgentFilteredRegistry(unittest.TestCase):
         )
         agent = ResearchAgent(tool_registry=MagicMock(), llm_adapter=llm_adapter)
 
-        result = agent._synthesise_report(
-            "分析 600519",
-            [{"question": "Q1", "content": "A1"}],
-            {"stock_code": "600519"},
-        )
+        with patch("src.agent.runner._persist_usage"):
+            result = agent._synthesise_report(
+                "分析 600519",
+                [{"question": "Q1", "content": "A1"}],
+                {"stock_code": "600519"},
+            )
 
         self.assertEqual(result["content"], "Final research report")
         llm_adapter.call_text.assert_called_once()
@@ -3372,7 +3374,9 @@ class TestResearchAgentFilteredRegistry(unittest.TestCase):
 
         agent = ResearchAgent(tool_registry=MagicMock(), llm_adapter=MagicMock())
         with patch.object(agent, "_decompose_query", return_value={"questions": ["Q1"], "tokens": 3}), \
-             patch.object(agent, "_research_sub_question", return_value={"summary": "done", "tokens": 7}), \
+             patch.object(agent, "_research_sub_question", return_value={
+                 "question": "Q1", "content": "done", "tokens": 7, "success": True,
+             }), \
              patch.object(agent, "_synthesise_report", return_value={"content": "fallback", "tokens": 5, "error": "boom"}):
             result = agent.research("分析 600519")
 

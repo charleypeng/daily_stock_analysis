@@ -198,6 +198,7 @@ def _iter_skill_opinions(ctx: AgentContext):
             signal=signal,
             confidence=round(confidence, 2),
             observed_at=_safe_timestamp(opinion.timestamp),
+            skill_version=getattr(opinion, "skill_version", None),
         )
     yield from latest.values()
 

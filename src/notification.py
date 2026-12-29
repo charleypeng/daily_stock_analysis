@@ -69,6 +69,7 @@ from src.utils.data_processing import (
     signal_attribution_weight_items,
     normalize_model_used,
 )
+from src.services.news_citations import citation_markdown
 from src.services.report_renderer import (
     build_checklist_markdown_lines,
     clean_position_value,
@@ -1371,6 +1372,7 @@ class NotificationService(
                     ])
 
                 # 数据来源说明
+                report_lines.extend(citation_markdown(result, report_language))
                 if hasattr(result, 'search_performed') and result.search_performed:
                     report_lines.append("*🔍 已执行联网搜索*")
                 self._append_data_sources_line(report_lines, result, labels)
@@ -1641,6 +1643,10 @@ class NotificationService(
                     "",
                 ])
                 # ========== 舆情与基本面概览（放在最前面）==========
+                if dashboard:
+                    news_disclosure = self._empty_news_disclosure(result, report_language)
+                    if news_disclosure:
+                        report_lines.extend([news_disclosure, ""])
                 intel = dashboard.get('intelligence') if isinstance(dashboard, dict) else None
                 intel = intel if isinstance(intel, dict) else {}
                 if intel:
@@ -1887,6 +1893,7 @@ class NotificationService(
                             report_lines.append(f"{result.news_summary}")
                         report_lines.append("")
 
+                report_lines.extend(citation_markdown(result, report_language))
                 if self._append_data_sources_line(report_lines, result, labels):
                     report_lines.append("")
 
@@ -2404,6 +2411,7 @@ class NotificationService(
         # 财务摘要 / 股东回报 / 关联板块（数据缺失时自动隐藏对应小节）
         self._append_fundamental_blocks(lines, result)
 
+        lines.extend(citation_markdown(result, report_language))
         lines.append("---")
         if self._should_show_llm_model():
             model_used = normalize_model_used(getattr(result, "model_used", None))

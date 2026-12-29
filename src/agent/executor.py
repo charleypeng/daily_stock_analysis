@@ -877,6 +877,7 @@ def prepare_agent_chat(
     db_manager=None,
     source_snapshot: Optional[Dict[str, Any]] = None,
     skill_manager: Optional[Any] = None,
+    server_memory_section: str = "",
 ) -> PreparedAgentChat:
     """Build the existing Chat prompt order without choosing an Agent backend."""
     if scope_resolution is None:
@@ -971,6 +972,8 @@ def prepare_agent_chat(
         )
         if market_structure_section:
             context_parts.append(market_structure_section.strip())
+        if server_memory_section:
+            context_parts.append(server_memory_section.strip())
         if context_parts:
             if report_language == "zh":
                 ctx_header = "[系统提供的历史分析上下文，可供参考对比]\n"

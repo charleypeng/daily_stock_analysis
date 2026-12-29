@@ -724,6 +724,7 @@ def _persist_vision_llm_usage(
         model=actual_model,
         provider=provider_name or None,
     )
+    usage["route_model"] = model
     usage = filter_prompt_cache_telemetry(usage, config)
     if should_persist_usage_telemetry(usage):
         persist_llm_usage(usage, actual_model, call_type="vision")
@@ -772,23 +773,21 @@ def extract_stock_codes_from_image(
         try:
             key = random.choice(keys) if keys else None
             raw = _call_litellm_vision(image_b64, mime_type, api_key=key)
-            logger.debug("[ImageExtractor] raw LLM response:\n%s", raw)
             items = _parse_items_from_text(raw)
-            logger.info(
-                f"[ImageExtractor] {model} extracted {len(items)} item(s): "
-                f"{[(i[0], i[1]) for i in items[:5]]}{'...' if len(items) > 5 else ''}"
-            )
+            logger.info("[ImageExtractor] Extracted %s candidate(s)", len(items))
             return items, raw
         except NativeConfigError as e:
-            logger.error("[ImageExtractor] Non-retryable LLM config error: %s", e)
+            # This local, redacted error carries the gateway setup instructions.
+            logger.error("[ImageExtractor] Non-retryable vision configuration error")
             raise ValueError(f"Vision 模型配置错误: {e}") from e
         except Exception as e:
             last_error = e
             if attempt < 2:
                 delay = 2 ** attempt
-                logger.warning(f"[ImageExtractor] Attempt {attempt + 1}/3 failed, retrying in {delay}s: {e}")
+                logger.warning(
+                    "[ImageExtractor] Attempt %s/3 failed (%s), retrying in %ss",
+                    attempt + 1, type(e).__name__, delay,
+                )
                 time.sleep(delay)
 
-    raise ValueError(
-        f"Vision API 调用失败，请检查 API Key 与网络: {last_error}"
-    ) from last_error
+    raise ValueError("Vision API 调用失败，请检查密钥和网络，或粘贴股票代码") from last_error

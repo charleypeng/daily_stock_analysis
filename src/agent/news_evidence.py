@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import date
 import threading
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Any, Callable, List, Optional
+
+from src.agent.stock_scope import StockIdentity, StockScope
+from src.services.news_citations import NewsCitation
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +44,16 @@ class CapturedNewsResponse:
 class NewsEvidenceAccumulator:
     """线程安全地累计 Agent 本次分析实际消费的新闻条数与搜索结果。"""
 
-    def __init__(self, *, matches: Optional[Callable[[CapturedNewsResponse], bool]] = None,
-                 window_days: int = 3) -> None:
+    def __init__(
+        self,
+        search_scope: Optional[StockScope] = None,
+        as_of: Optional[datetime] = None,
+        *,
+        matches: Optional[Callable[[CapturedNewsResponse], bool]] = None,
+        window_days: int = 3,
+    ) -> None:
+        self.search_scope = search_scope
+        self.as_of = as_of
         self._matches = matches
         self._window_days = window_days if type(window_days) is int and window_days > 0 else 3
         self._summaries_in_prompt = False
@@ -55,6 +66,27 @@ class NewsEvidenceAccumulator:
         self._search_failed = False
         self._searched = False
         self._captured_responses: List[CapturedNewsResponse] = []
+
+    def stage(self) -> "NewsEvidenceAccumulator":
+        """Keep the parent's subject and cutoff, isolating timed-out tool writes."""
+        return NewsEvidenceAccumulator(
+            self.search_scope, self.as_of, matches=self._matches, window_days=self._window_days,
+        )
+
+    def citations(self) -> List[NewsCitation]:
+        """Use only delivered results for the run's subject, never model text or a later DB search."""
+        if self.search_scope is None or not self.search_scope.identities:
+            return []
+        subject = self.search_scope.identities[0]
+        unique = {}
+        for captured in self.captured_responses:
+            if captured.stock_code != subject.stock_code or captured.asset_type != subject.asset_type:
+                continue
+            for item in captured.response.results:
+                citation = getattr(item, "citation", None)
+                if isinstance(citation, NewsCitation) and citation.canonical_id == subject.canonical_id:
+                    unique.setdefault(citation.evidence_id, citation)
+        return list(unique.values())[:5]
 
     def record(self, count: int, *, failed: bool = False) -> None:
         """记录一次搜索工具真实返回的条数；零命中也必须记录（记 0）。"""
@@ -150,8 +182,9 @@ class NewsEvidenceAccumulator:
 
         if self._matches is None:
             return ""
-        today = date.today()
+        today = self.as_of.astimezone().date() if self.as_of else date.today()
         selected = {}
+        references = {item.evidence_id: item for item in self.citations()}
         with self._lock:
             covered = self._covered.copy()
         priority = {"risk_check": 0, "announcements": 1, "earnings": 2, "latest_news": 3}
@@ -159,36 +192,49 @@ class NewsEvidenceAccumulator:
             if not self._matches(captured):
                 continue
             for rank, item in enumerate(captured.response.results):
-                published = SearchService._normalize_news_publish_date(getattr(item, "published_date", None))
-                if published is None or not 0 <= (today - published).days < self._window_days:
-                    continue
-                title = " ".join(str(getattr(item, "title", "") or "").split())[:140]
-                snippet = " ".join(str(getattr(item, "snippet", "") or "").split())[:280]
-                if not title or not snippet:
-                    continue
-                key = (published, SearchService._dedup_title_key(title))
+                citation = getattr(item, "citation", None)
+                if isinstance(citation, NewsCitation):
+                    # Magpie deliberately omits snippets. Keep only the immutable fields
+                    # admitted at the run's cutoff, even when the intel stage failed.
+                    if references.get(citation.evidence_id) != citation:
+                        continue
+                    entry = citation.model_dump(
+                        include={"title", "source", "published_at", "retrieved_at", "evidence_id", "page_verified"},
+                        exclude_none=True,
+                    )
+                    key = citation.evidence_id
+                else:
+                    published = SearchService._normalize_news_publish_date(getattr(item, "published_date", None))
+                    if published is None or not 0 <= (today - published).days < self._window_days:
+                        continue
+                    title = " ".join(str(getattr(item, "title", "") or "").split())[:140]
+                    snippet = " ".join(str(getattr(item, "snippet", "") or "").split())[:280]
+                    if not title or not snippet:
+                        continue
+                    entry = {
+                        "date": published.isoformat(), "title": title, "summary": snippet,
+                        "source": str(getattr(item, "source", "") or "")[:64],
+                    }
+                    key = (published, SearchService._dedup_title_key(title))
                 # Interleave dimensions so all first-ranked hits precede the next round.
-                order = (id(captured) in covered, rank, priority.get(captured.dimension, 4), -len(snippet))
+                order = (id(captured) in covered, rank, priority.get(captured.dimension, 4), -len(entry.get("summary", "")))
                 if key in selected and selected[key][0] <= order:
                     continue
-                selected[key] = (order, {
-                    "date": published.isoformat(), "title": title, "summary": snippet,
-                    "source": str(getattr(item, "source", "") or "")[:64],
-                })
+                selected[key] = (order, entry)
 
         # A surviving intel assessment already includes its key events. Keep only
         # a few dated references for it. Missing assessments get the budget first.
         rows = []
         remaining = 6000
-        references = 0
-        pending = sum(not order[0] for order, _ in selected.values())
+        reference_count = 0
+        pending = sum(not order[0] and "summary" in entry for order, entry in selected.values())
         for order, entry in sorted(selected.values(), key=lambda pair: pair[0]):
             if order[0]:
-                if references >= 3:
+                if reference_count >= 3:
                     break
-                entry.pop("summary")
-                references += 1
-            else:
+                entry.pop("summary", None)
+                reference_count += 1
+            elif "summary" in entry:
                 allowance = remaining // pending - len(json.dumps({**entry, "summary": ""}, ensure_ascii=False))
                 limit = max(60, allowance - 1)
                 if len(entry["summary"]) > limit:
@@ -248,16 +294,19 @@ class NewsEvidenceAccumulator:
     def resolve(self, *, search_available: bool) -> Optional[int]:
         """收敛成 `news_result_count` 的三态语义。
 
-        - 搜索渠道不可用：`None`，即未执行检索，披露「未配置搜索渠道」。
+        - 全局搜索不可用且本次未通过专用渠道检索：`None`，披露「未配置搜索渠道」。
+        - 仅使用本次 Agent 的专用搜索渠道：按实际检索结果计数，失败或空结果记 `0`。
         - 渠道可用：从 `0` 起步，Agent 调用工具拿到多少算多少。
 
         渠道可用但 Agent 一次都没搜的情况刻意归入 `0` 而不是 `None`：此时报告
         确实没有新闻证据，但「未配置搜索渠道」是与事实相反的解释，而「未获取到
         可用的新闻面数据」在这两种子情形下都成立。
         """
-        if not search_available:
-            return None
-        return self.total
+        # Scoped Agent providers can run without a global search engine.
+        with self._lock:
+            if not search_available and self.search_scope is None and not self._searched:
+                return None
+            return self._total
 
 
 _CURRENT_ACCUMULATOR: ContextVar[Optional[NewsEvidenceAccumulator]] = ContextVar(
@@ -266,10 +315,26 @@ _CURRENT_ACCUMULATOR: ContextVar[Optional[NewsEvidenceAccumulator]] = ContextVar
 )
 
 
-def activate_news_evidence_scope(*, matches: Optional[Callable[[CapturedNewsResponse], bool]] = None,
-                                 window_days: int = 3) -> Token:
+def activate_news_evidence_scope(
+    *,
+    target: Any = None,
+    as_of: Optional[datetime] = None,
+    matches: Optional[Callable[[CapturedNewsResponse], bool]] = None,
+    window_days: int = 3,
+) -> Token:
     """开启一次 Agent 运行的证据作用域，返回重置令牌。"""
-    return _CURRENT_ACCUMULATOR.set(NewsEvidenceAccumulator(matches=matches, window_days=window_days))
+    scope = None
+    if target is not None and target.asset_type == "stock" and target.canonical_id:
+        from src.services.stock_list_parser import default_index_registry
+
+        identity = StockIdentity.from_target(target, default_index_registry())
+        scope = StockScope(
+            strict=True, expected_stock_code=identity.stock_code,
+            allowed_stock_codes={identity.stock_code}, identities=(identity,),
+        )
+    return _CURRENT_ACCUMULATOR.set(
+        NewsEvidenceAccumulator(scope, as_of, matches=matches, window_days=window_days)
+    )
 
 
 def set_news_evidence_accumulator(accumulator: Optional[NewsEvidenceAccumulator]) -> Token:

@@ -29,7 +29,7 @@ from typing import List, Dict, Any, Optional, Tuple, Callable, Iterator
 import pandas as pd
 
 from src.config import FUNDAMENTAL_STAGE_TIMEOUT_SECONDS_DEFAULT, get_config, Config
-from src.analysis_memory_prompt import build_analysis_memory_section
+from src.analysis_memory_prompt import analysis_memory_window, build_analysis_memory_section
 from src.storage import get_db
 from data_provider import DataFetcherManager
 from data_provider.base import is_bse_code, normalize_stock_code
@@ -713,6 +713,22 @@ class StockAnalysisPipeline:
             logger.error(f"{stock_name}({code}) failed to fetch/save data: {e}")
             return False, error_msg
     
+    def _analysis_memory_for_stock(
+        self, code: str, query_id: str, report_language: str, as_of: Optional[datetime],
+    ) -> str:
+        # Only the position-analysis task supplies a selected account. Ordinary
+        # analysis may auto-load the largest holding for its non-memory context.
+        # Leave account selection to the ledger at the cutoff in that case.
+        return build_analysis_memory_section(
+            code,
+            db=self.db,
+            config=self.config,
+            portfolio_context=getattr(self, "portfolio_context", None),
+            report_language=report_language,
+            exclude_query_id=query_id,
+            as_of=as_of,
+        )
+
     def analyze_stock(
         self,
         code: str,
@@ -1317,11 +1333,9 @@ class StockAnalysisPipeline:
                     model=getattr(self.config, "litellm_model", None),
                     call_type="analysis",
                 )
-                analysis_memory_section = build_analysis_memory_section(
-                    code,
-                    db=self.db,
-                    report_language=report_language,
-                    exclude_query_id=query_id,
+                analysis_memory_section = self._analysis_memory_for_stock(
+                    code, query_id, report_language,
+                    as_of=self._extract_cross_asset_cutoff(market_phase_context, market_phase_context_dict),
                 )
                 with _worker_stage(code, "llm"):
                     result = self.analyzer.analyze(
@@ -1473,6 +1487,9 @@ class StockAnalysisPipeline:
                 validate_sniper_price_sanity(result, sniper_context)
 
             if result:
+                versions = getattr(self.analyzer, "skill_versions", None)
+                if isinstance(versions, list) and versions:
+                    result.skill_versions = versions
                 self._append_daily_data_source(result, context, analysis_target)
 
             # Step 8: 保存分析历史记录
@@ -2821,11 +2838,9 @@ class StockAnalysisPipeline:
             )
             if analysis_context_pack_summary:
                 initial_context["analysis_context_pack_summary"] = analysis_context_pack_summary
-            analysis_memory_section = build_analysis_memory_section(
-                code,
-                db=self.db,
-                report_language=report_language,
-                exclude_query_id=query_id,
+            analysis_cutoff = self._extract_cross_asset_cutoff(None, market_phase_context) or datetime.now(timezone.utc)
+            analysis_memory_section = self._analysis_memory_for_stock(
+                code, query_id, report_language, as_of=analysis_cutoff,
             )
             if analysis_memory_section:
                 initial_context["analysis_memory_section"] = analysis_memory_section
@@ -2839,7 +2854,15 @@ class StockAnalysisPipeline:
             # Agent 自己调用搜索工具取证，所以披露计数只能来自这些工具的真实返回；
             # 分析结束后补打的 search_stock_news() 与 Agent 消费的证据无关。
             # 累加器对象在这里持有引用，reset 之后仍可安全读取。
+            news_target = None
+            if getattr(self.config, "magpie_mcp_url", "") and not is_index:
+                from src.agent.magpie_mcp import valid_endpoint
+
+                if valid_endpoint(self.config.magpie_mcp_url, getattr(self.config, "magpie_mcp_api_key", "")):
+                    news_target = analysis_target or parse_analysis_target(code)
             news_evidence_token = activate_news_evidence_scope(
+                target=news_target,
+                as_of=analysis_cutoff,
                 matches=lambda item: self._captured_news_matches_subject(
                     item, code=code, analysis_target=analysis_target,
                 ),
@@ -2857,7 +2880,7 @@ class StockAnalysisPipeline:
                     code,
                     unverified=volume_unverified,
                     intraday_volume_context=intraday_volume_context,
-                ), agent_chip_scope(chip_data, miss=chip_miss):
+                ), agent_chip_scope(chip_data, miss=chip_miss), analysis_memory_window(analysis_cutoff, query_id):
                     agent_result = executor.run(message, context=initial_context)
             except Exception as exc:
                 record_llm_run(
@@ -2884,12 +2907,18 @@ class StockAnalysisPipeline:
                 trend_result=trend_result,
             )
             if result is not None:
+                from src.agent.skills.base import skill_revisions
+
+                opinions = getattr(getattr(agent_result, "runtime_facts", None), "skill_opinions", ())
+                used = {op.skill_id for op in opinions} if isinstance(opinions, (list, tuple)) else set()
+                result.skill_versions = skill_revisions(getattr(executor, "skill_manager", None), used)
                 self._attach_candlestick_patterns(result, trend_result)
 
             # 三态计数取自 Agent 实际消费的搜索工具结果：渠道不可用为 None（未执行
             # 检索），渠道可用则从 0 起步、拿到多少算多少。
             news_search_limitation = None
             if result is not None and news_evidence is not None:
+                result.news_citations = news_evidence.citations()
                 result.news_result_count = news_evidence.resolve(
                     search_available=bool(
                         self.search_service is not None

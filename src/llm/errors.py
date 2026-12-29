@@ -232,8 +232,47 @@ def _clamp_recovery_timeout(raw_timeout: Any, remaining: float) -> Any:
     return remaining
 
 
+def fallback_deadline(timeout: Any, *, started_at: Optional[float] = None) -> Optional[float]:
+    """Share one caller/stock deadline across models and streaming downgrades."""
+    seconds = _extract_recovery_timeout_seconds(timeout)
+    token = get_current_stock_cancellation()
+    stock_remaining = token.remaining_seconds() if token is not None else None
+    if stock_remaining is not None:
+        seconds = min(seconds, stock_remaining) if seconds is not None else stock_remaining
+    start = time.monotonic() if started_at is None else started_at
+    return start + seconds if seconds is not None else None
+
+
+def remaining_route_timeout(timeout: Any, deadline: Optional[float], *, reserve: bool = False) -> Any:
+    """Leave half the remaining budget for a separately configured origin."""
+    if deadline is None:
+        return timeout
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise_if_stock_cancelled()
+        raise TimeoutError("LLM completion deadline exceeded")
+    return _clamp_recovery_timeout(timeout, remaining / 2 if reserve else remaining)
+
+
 def _without_native_internal_keys(kwargs: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in kwargs.items() if not str(k).startswith("_dsa_")}
+
+
+def model_failure_label(exc: BaseException) -> str:
+    """A provider message may echo the submitted prompt. Keep only local error facts."""
+    from src.llm.native_types import NativeContextWindowExceededError, NativeRateLimitError
+
+    label = type(exc).__name__
+    if isinstance(exc, NativeContextWindowExceededError):
+        label += " (context window exceeded)"
+    elif isinstance(exc, NativeRateLimitError):
+        label += " (rate limit)"
+    elif isinstance(exc, TimeoutError):
+        label += " (request timed out)"
+    status = getattr(exc, "status_code", None)
+    if type(status) is int and 100 <= status <= 599:
+        label += f" HTTP {status}"
+    return label
 
 
 def _is_native_transport_error(exc: BaseException) -> bool:

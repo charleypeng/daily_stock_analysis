@@ -31,6 +31,10 @@ instructions: |
 >   - search_comprehensive_intel
 > ```
 
+### 可选的方法版本
+
+参照 [momentum_quality.yaml](momentum_quality.yaml)，可为已审核的研究方法增加 `method_version: "1.0.0"`、`markets: [cn, hk, us]` 和非空的 `required_tools`。此时工具必须来自上文的八项只读清单，命令、钩子、插件与未知字段会使文件加载失败。维护者先审核再部署。每次变更提升版本，回退时恢复已审核的文件。详见[历史追溯与工具边界](../docs/full-guide.md#追溯研究方法版本)。
+
 ### 完整模板
 
 ```yaml

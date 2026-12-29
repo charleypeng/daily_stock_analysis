@@ -21,14 +21,20 @@ from dataclasses import dataclass, field
 from typing import Optional, Dict, Any, Iterator, List, Tuple, Callable, Union
 
 from json_repair import repair_json
+from src.services.news_citations import NewsCitation
 
 from data_provider.base import _is_etf_code
 from src.llm.transport import (
     NativeConfigError,
+    NativeConnectionError,
+    NativeRateLimitError,
+    NativeServiceUnavailableError,
+    NativeTimeoutError,
     create_router,
     dispatch_completion,
     find_unresolved_env_var,
     get_transport_engine_label,
+    fallback_route_limits,
     resolve_litellm_params_env,
 )
 
@@ -70,7 +76,8 @@ from src.llm.generation_params import (
     resolve_anthropic_max_tokens_for_route,
     resolve_configured_anthropic_max_tokens,
 )
-from src.llm.errors import call_litellm_with_param_recovery
+from src.llm.errors import call_litellm_with_param_recovery, fallback_deadline, model_failure_label, remaining_route_timeout
+from src.llm.native_types import NativeAPIError
 from src.llm.backend_registry import (
     LOCAL_CLI_GENERATION_BACKEND_IDS,
     LITELLM_BACKEND_ID,
@@ -320,6 +327,11 @@ def _legacy_audit_marker_specs(
     news_marker = "## 📰 News Intelligence" if english else "## 📰 舆情情报"
     add("news_context", news_marker if news_context else None)
     return markers
+
+
+_ROUTE_UNAVAILABLE_ERRORS = (
+    NativeTimeoutError, NativeConnectionError, NativeRateLimitError, NativeServiceUnavailableError,
+)
 
 
 class _LiteLLMStreamError(RuntimeError):
@@ -2303,6 +2315,8 @@ class AnalysisResult:
     market_structure_context: Optional[Dict[str, Any]] = None
     # ========== 近期已确认 K 线形态证据（确定性引擎产出，不从模型输出反填）==========
     candlestick_patterns: List[Dict[str, str]] = field(default_factory=list)
+    news_citations: List[NewsCitation] = field(default_factory=list)
+    skill_versions: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -2360,6 +2374,10 @@ class AnalysisResult:
         normalized_patterns = normalize_candlestick_patterns(self.candlestick_patterns)
         if normalized_patterns:
             payload['candlestick_patterns'] = normalized_patterns
+        if self.news_citations:
+            payload['news_citations'] = [item.model_dump() for item in self.news_citations]
+        if self.skill_versions:
+            payload['skill_versions'] = self.skill_versions
         if self.agent_news_status is not None:
             payload['agent_news_status'] = self.agent_news_status
         if self.news_context_in_prompt is not None:
@@ -3199,6 +3217,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
         resolved_state = getattr(self, "_resolved_prompt_state", None)
         if resolved_state is None:
             from src.agent.factory import resolve_skill_prompt_state
+            from src.agent.skills.base import skill_revisions
 
             prompt_state = resolve_skill_prompt_state(
                 self._get_runtime_config(),
@@ -3206,6 +3225,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
             )
             resolved_state = {
                 "skill_instructions": prompt_state.skill_instructions,
+                "skill_versions": skill_revisions(getattr(prompt_state, "skill_manager", None)),
                 "default_skill_policy": prompt_state.default_skill_policy,
                 "use_legacy_default_prompt": bool(getattr(prompt_state, "use_legacy_default_prompt", False)),
             }
@@ -3220,6 +3240,15 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                 else bool(resolved_state.get("use_legacy_default_prompt", False))
             ),
         )
+
+    @property
+    def skill_versions(self) -> List[Dict[str, Any]]:
+        """Only attribute methods when the resolved instructions built this prompt."""
+        state = getattr(self, "_resolved_prompt_state", None)
+        if (not state or state.get("use_legacy_default_prompt")
+                or getattr(self, "_skill_instructions_override", None) is not None):
+            return []
+        return list(state.get("skill_versions", ()))
 
     def _get_analysis_system_prompt(self, report_language: str, stock_code: str = "") -> str:
         """Build the analyzer system prompt with output-language guidance."""
@@ -3648,6 +3677,9 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
         config: Optional[Config] = None,
         model: str = "",
     ) -> str:
+        cause = exc.__cause__ if isinstance(exc, _LiteLLMStreamError) else exc
+        if isinstance(cause, NativeAPIError) and not isinstance(cause, NativeConfigError):
+            return model_failure_label(cause)
         runtime_config = config or self._get_runtime_config()
         redactions = self._litellm_redaction_values_for_model(runtime_config, model)
         sanitized = sanitize_hermes_error_text(exc, redaction_values=redactions)
@@ -4104,6 +4136,10 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                 if progress_callback and chars_received >= next_emit_at:
                     progress_callback(chars_received)
                     next_emit_at = chars_received + 160
+            # A disconnected observer on the final update has already seen
+            # progress and must be handled like any other mid-stream failure.
+            if progress_callback and chars_received > 0:
+                progress_callback(chars_received)
         except Exception as exc:
             if response_model:
                 usage["response_model"] = response_model
@@ -4131,13 +4167,10 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                 usage["provider"] = response_provider
             raise _LiteLLMStreamError(
                 f"{model} stream returned empty response",
-                partial_received=False,
+                partial_received=chars_received > 0,
                 usage=usage,
                 response_model=response_model or None,
             )
-
-        if progress_callback and chars_received > 0:
-            progress_callback(chars_received)
 
         if response_model:
             usage["response_model"] = response_model
@@ -4341,8 +4374,11 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
         last_usage: Dict[str, Any] = {}
         effective_system_prompt = system_prompt or self.TEXT_SYSTEM_PROMPT
         router_model_names = set(get_configured_llm_models(config.llm_model_list))
-        for model in models_to_try:
+        deadline = fallback_deadline(requested_timeout)
+        for idx, model in enumerate(models_to_try):
             raise_if_stock_cancelled()
+            retry_limit, reserve = fallback_route_limits(self._router, models_to_try, idx)
+            independent = retry_limit is not None
             last_model = model
             origins = route_deployment_origins(config.llm_model_list, model)
             model_stream = bool(stream and not origins.has_hermes)
@@ -4400,6 +4436,8 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                 }
                 if requested_timeout not in (None, ""):
                     call_kwargs["timeout"] = requested_timeout
+                if independent:
+                    call_kwargs["num_retries"] = retry_limit
                 uses_router = (
                     (use_channel_router and self._router and model in router_model_names)
                     or (self._router and model == config.litellm_model and not use_channel_router)
@@ -4455,8 +4493,8 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                 )
                 hint_result = apply_prompt_cache_hints(call_kwargs, route_context, config)
                 call_kwargs = hint_result.call_kwargs
-                if requested_timeout not in (None, ""):
-                    call_kwargs["timeout"] = requested_timeout
+                if deadline is not None and (idx or reserve):
+                    call_kwargs["timeout"] = remaining_route_timeout(requested_timeout, deadline, reserve=reserve)
                 if hint_result.diagnostics:
                     logger.debug("[PromptCache] %s", hint_result.diagnostics)
 
@@ -4510,6 +4548,16 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                             recorder = _ACTIVE_USAGE_RECORDER.get()
                             if recorder is not None:
                                 recorder.record(err_usage, err_model)
+                        if exc.partial_received and stream_progress_callback is not None:
+                            # An observer has already received progress. Do not
+                            # silently restart the stream on this or another route.
+                            raise _LiteLLMStreamError(
+                                f"{model} stream interrupted after partial output; no replay",
+                                partial_received=True, usage=exc.usage, response_model=exc.response_model,
+                            ) from exc
+                        if independent and not exc.partial_received and isinstance(exc.__cause__, _ROUTE_UNAVAILABLE_ERRORS):
+                            # The server sent headers, then failed during the first read.
+                            raise exc.__cause__ from None
                         safe_error = self._sanitize_litellm_exception_text(exc, config=config, model=model)
                         if exc.partial_received:
                             logger.warning(
@@ -4527,6 +4575,9 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                     except NativeConfigError:
                         raise
                     except Exception as exc:
+                        if independent and isinstance(exc, _ROUTE_UNAVAILABLE_ERRORS):
+                            # Negotiating non-stream cannot fix an unreachable or throttled origin.
+                            raise
                         safe_error = self._sanitize_litellm_exception_text(exc, config=config, model=model)
                         logger.warning(
                             "[LiteLLM] %s stream request failed before first chunk, falling back to non-stream: %s",
@@ -4558,6 +4609,8 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                         response_validator(_stream_text)
                     return _stream_text, actual_model, _stream_usage
 
+                if model_stream and deadline is not None:
+                    call_kwargs["timeout"] = remaining_route_timeout(requested_timeout, deadline, reserve=reserve)
                 response = call_litellm_with_param_recovery(
                     lambda kwargs: self._dispatch_litellm_completion(
                         model,
@@ -4619,6 +4672,8 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                     return (content, actual_model, usage)
                 raise ValueError("LLM returned empty response")
 
+            except _LiteLLMStreamError:
+                raise
             except Exception as e:
                 raise_if_stock_cancelled()
                 if uses_router:
@@ -4995,15 +5050,6 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
             logger.info(f"[LLM Config] Prompt length: {len(prompt)} chars")
             logger.info(f"[LLM Config] Includes news: {'Yes' if news_context else 'No'}")
 
-            # 本地 CLI backend 是进程执行能力，不记录完整 prompt。
-            if backend_id in LOCAL_CLI_GENERATION_BACKEND_IDS:
-                prompt_preview = redact_diagnostic_text(prompt, limit=500)
-            else:
-                prompt_preview = prompt[:500] + "..." if len(prompt) > 500 else prompt
-            logger.info(f"[LLM Prompt Preview]\n{prompt_preview}")
-            if backend_id not in LOCAL_CLI_GENERATION_BACKEND_IDS:
-                logger.debug(f"=== Full Prompt ({len(prompt)} chars) ===\n{prompt}\n=== End Prompt ===")
-
             # 设置生成配置（Anthropic 路由在 _call_litellm_impl 中读取 config.anthropic_max_tokens，其余路由默认 8192）
             generation_config = {
                 "temperature": config.llm_temperature,
@@ -5056,16 +5102,6 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                     f"[LLM Response] {result_model} succeeded, "
                     f"elapsed {elapsed:.2f}s, length {len(response_text)} chars"
                 )
-                if backend_id in LOCAL_CLI_GENERATION_BACKEND_IDS:
-                    response_preview = redact_diagnostic_text(response_text, limit=300)
-                else:
-                    response_preview = response_text[:300] + "..." if len(response_text) > 300 else response_text
-                logger.info(f"[LLM Response Preview]\n{response_preview}")
-                if backend_id not in LOCAL_CLI_GENERATION_BACKEND_IDS:
-                    logger.debug(
-                        f"=== {model_used or model_name} Full Response ({len(response_text)} chars) ===\n"
-                        f"{response_text}\n=== End Response ==="
-                    )
                 # Keep parser/retry progress monotonic so task progress/message never "goes backward".
                 parse_progress = min(99, 93 + retry_count * 2)
                 _emit_progress(parse_progress, f"{name}：LLM 返回完成，正在解析 JSON")
@@ -5116,10 +5152,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                     )
                     break
 
-            logger.info(
-                f"[LLM Parse] {log_name}({code}) analysis done: "
-                f"{result.trend_prediction}, score {result.sentiment_score}"
-            )
+            logger.info("[LLM Parse] %s(%s) analysis done", log_name, code)
 
             return result
             

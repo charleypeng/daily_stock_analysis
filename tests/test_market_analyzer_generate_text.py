@@ -149,7 +149,7 @@ class TestAnalyzerGenerateText:
         actual_model = "gemini/response-model" if fallback else "openai/model-2026-10-01"
         response_text = json.dumps({
             "sentiment_score": 70, "trend_prediction": "看多",
-            "operation_advice": "持有", "analysis_summary": "fixture",
+            "operation_advice": "持有", "analysis_summary": "private-response-sample",
         })
 
         def dispatch(model, kwargs, **_):
@@ -171,7 +171,7 @@ class TestAnalyzerGenerateText:
         with patch.object(analyzer, "_dispatch_litellm_completion", side_effect=dispatch), \
              patch.object(analyzer, "_get_analysis_system_prompt", return_value="system"), \
              patch.object(analyzer, "_get_skill_prompt_sections", return_value=(None, None, True)), \
-             patch.object(analyzer, "_format_prompt", return_value="prompt"):
+             patch.object(analyzer, "_format_prompt", return_value="private-prompt-sample"):
             result = analyzer.analyze({"code": "600519", "stock_name": "fixture"})
 
         assert result.success is True
@@ -180,7 +180,9 @@ class TestAnalyzerGenerateText:
         assert len(returned) == 1
         assert actual_model in returned[0]
         assert ("fallback" in returned[0]) is fallback
-        assert f"=== {actual_model} Full Response" in caplog.text
+        assert f"length {len(response_text)} chars" in returned[0]
+        assert "private-prompt-sample" not in caplog.text
+        assert "private-response-sample" not in caplog.text
 
     def test_legacy_market_group_normalizes_supported_markets(self):
         from src.analyzer import _legacy_market_group

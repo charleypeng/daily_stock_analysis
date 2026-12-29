@@ -30,10 +30,10 @@ import logging
 import math
 from pathlib import Path
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import List, Optional
 
-from src.agent.skills.base import render_skill_instructions
+from src.agent.skills.base import render_skill_instructions, restrict_method_tools
 from src.config import AGENT_MAX_STEPS_DEFAULT
 from src.report_language import normalize_report_language
 
@@ -615,6 +615,32 @@ def resolve_skill_prompt_state(config=None, skills: Optional[List[str]] = None) 
     )
 
 
+def _agent_tool_registry(config):
+    """Bind outbound search only to this executor, never the shared registry or stdio."""
+    registry = get_tool_registry(config)
+    url = getattr(config, "magpie_mcp_url", "")
+    if not isinstance(url, str) or not url:
+        return registry
+
+    from src.agent.magpie_mcp import valid_endpoint
+    from src.agent.tools.registry import ToolRegistry
+    from src.agent.tools.search_tools import search_stock_news_tool, with_magpie_search
+
+    key = getattr(config, "magpie_mcp_api_key", "")
+    if valid_endpoint(url, key, service="memory"):
+        return registry
+    if not valid_endpoint(url, key):
+        logger.warning("[AgentFactory] Magpie search disabled: invalid endpoint or missing credential")
+        return registry
+
+    scoped = ToolRegistry(category_timeout_map=registry.category_timeout_map)
+    for tool in registry.list_tools():
+        if tool is search_stock_news_tool:
+            tool = replace(tool, handler=with_magpie_search(url, key, registry.category_default_timeout("search")))
+        scoped.register(tool)
+    return scoped
+
+
 def build_agent_executor(config=None, skills: Optional[List[str]] = None):
     """Build and return a configured AgentExecutor (or future orchestrator).
 
@@ -644,9 +670,10 @@ def build_agent_executor(config=None, skills: Optional[List[str]] = None):
     # the new per-category timeout map (Issue #1890 compatibility concern:
     # the module-level ToolRegistry would otherwise keep the first build's
     # timeouts even after ``_reload_runtime_config``).
-    registry = get_tool_registry(config)
+    registry = _agent_tool_registry(config)
     prompt_state = resolve_skill_prompt_state(config, skills=skills)
     skill_manager = prompt_state.skill_manager
+    registry = restrict_method_tools(registry, skill_manager)
     logger.info(
         "[AgentFactory] Resolved skill prompt state: skills=%s (arch=%s, explicit=%s, legacy_default_prompt=%s)",
         prompt_state.skills_to_activate,
@@ -713,9 +740,11 @@ def build_agent_chat_executor(config=None, skills: Optional[List[str]] = None):
     # Pass ``config`` explicitly so a reloaded ``Config`` instance observes
     # the new per-category timeout map (see ``build_agent_executor`` for the
     # same rationale).
-    registry = get_tool_registry(config)
+    registry = _agent_tool_registry(config)
     prompt_state = resolve_skill_prompt_state(config, skills=skills)
     from src.agent.llm_adapter import LLMToolAdapter
+
+    registry = restrict_method_tools(registry, prompt_state.skill_manager)
 
     context_llm_adapter = LLMToolAdapter(config)
     backend = LiteLLMAgentBackend(registry, context_llm_adapter)

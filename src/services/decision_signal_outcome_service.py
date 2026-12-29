@@ -34,6 +34,7 @@ from src.storage import (
     DecisionSignalFeedbackRecord,
     DecisionSignalOutcomeRecord,
     DecisionSignalRecord,
+    memory_cutoff,
     utc_naive_now,
 )
 from src.utils.sanitize import sanitize_decision_signal_text
@@ -561,6 +562,7 @@ class DecisionSignalOutcomeService:
         stock_code: str,
         *,
         horizon: Optional[str] = None,
+        as_of: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         """Aggregate a read-only, low-sensitivity review of signal outcomes for one stock.
 
@@ -585,11 +587,13 @@ class DecisionSignalOutcomeService:
             horizon, frozenset(SUPPORTED_OUTCOME_HORIZONS), "horizon"
         )
         horizons_norm = [horizon_norm] if horizon_norm else sorted(SUPPORTED_OUTCOME_HORIZONS)
+        cutoff = memory_cutoff(as_of).replace(tzinfo=None) if as_of is not None else None
         stats_rows = self.repo.list_stats_rows(
             engine_version=DECISION_SIGNAL_OUTCOME_ENGINE_VERSION,
             horizons=horizons_norm,
             statuses=list(DEFAULT_STATS_STATUSES),
             stock_codes=filter_codes,
+            available_by=cutoff,
         )
         rows = [stats_row.outcome for stats_row in stats_rows]
         aggregate = self._aggregate(rows)
@@ -643,7 +647,7 @@ class DecisionSignalOutcomeService:
             "completed": completed,
             "hit_rate_pct": aggregate["hit_rate_pct"],
             "avg_return_pct": aggregate["avg_stock_return_pct"],
-            "common_miss_reasons": self._common_miss_reasons(rows, aggregate),
+            "common_miss_reasons": self._common_miss_reasons(rows, aggregate, available_by=cutoff),
             "confidence_adjustment": adjustment,
             "notes": notes,
         }
@@ -660,6 +664,8 @@ class DecisionSignalOutcomeService:
         self,
         rows: List[DecisionSignalOutcomeRecord],
         aggregate: Dict[str, Any],
+        *,
+        available_by: Optional[datetime] = None,
     ) -> List[str]:
         """Surface common miss reasons under the low-sensitivity contract.
 
@@ -672,7 +678,7 @@ class DecisionSignalOutcomeService:
             for row in rows
             if row.eval_status == "completed" and row.outcome == "miss"
         ]
-        reason_codes = self.repo.list_feedback_reason_codes(signal_ids=missed_signal_ids)
+        reason_codes = self.repo.list_feedback_reason_codes(signal_ids=missed_signal_ids, available_by=available_by)
         if reason_codes:
             labels = [self._normalize_reason_label(code) for code in reason_codes]
             return [code for code, _ in Counter(labels).most_common(REVIEW_COMMON_MISS_REASONS_LIMIT)]

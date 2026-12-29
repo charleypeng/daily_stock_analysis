@@ -240,6 +240,9 @@
 {% endfor %}
 {% endif %}
 
+{% if e.news_citations %}
+{{ e.news_citations }}
+{% endif %}
 {% if result.data_sources and result.data_sources|trim %}
 *📋 {{ labels.data_sources_label }}：{{ result.data_sources|trim }}*
 {% endif %}

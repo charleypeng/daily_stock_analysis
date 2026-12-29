@@ -9,18 +9,21 @@ from __future__ import annotations
 import json
 import logging
 from datetime import date, datetime, timedelta, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import and_, case, delete, desc, func, or_, select
 
 from src.core.backtest_engine import OVERALL_SENTINEL_CODE
 from src.services.stock_code_utils import resolve_daily_stock_identity
 
-from src.storage import BacktestResult, BacktestSummary, DatabaseManager, AnalysisHistory
+from src.storage import BacktestResult, BacktestSummary, DatabaseManager, AnalysisHistory, sync_magpie_after_commit
 
 logger = logging.getLogger(__name__)
 
 MARKET_REVIEW_REPORT_TYPE = "market_review"
+BacktestResultKey = Tuple[int, int, str]
+# Leave room for other predicates on SQLite builds with a 999-variable limit.
+_ID_BATCH_SIZE = 900
 BacktestResultContextRow = Tuple[
     BacktestResult,
     Optional[str],
@@ -32,6 +35,31 @@ BacktestResultContextRow = Tuple[
     Optional[int],
     Optional[str],
 ]
+
+
+def _result_key(result: BacktestResult) -> BacktestResultKey:
+    """Match the unique constraint, including ORM defaults before the insert."""
+    days, version = result.eval_window_days, result.engine_version
+    return (
+        int(result.analysis_history_id),
+        days if days is not None else BacktestResult.eval_window_days.default.arg,
+        version if version is not None else BacktestResult.engine_version.default.arg,
+    )
+
+
+def backtest_result_filters(keys: Iterable[BacktestResultKey]):
+    """Limit each window and engine to the reports that actually use that pair."""
+    groups: Dict[Tuple[int, str], set[int]] = {}
+    for history_id, days, version in keys:
+        groups.setdefault((days, version), set()).add(history_id)
+    for (days, version), ids in groups.items():
+        ordered_ids = sorted(ids)
+        for offset in range(0, len(ordered_ids), _ID_BATCH_SIZE):
+            yield and_(
+                BacktestResult.analysis_history_id.in_(ordered_ids[offset:offset + _ID_BATCH_SIZE]),
+                BacktestResult.eval_window_days == days,
+                BacktestResult.engine_version == version,
+            )
 
 
 class BacktestRepository:
@@ -144,7 +172,11 @@ class BacktestRepository:
     def save_result(self, result: BacktestResult) -> None:
         with self.db.get_session() as session:
             session.add(result)
+            session.flush()
+            source = _result_key(result) if result.eval_status == "completed" else None
             session.commit()
+        if source:
+            sync_magpie_after_commit(self.db, review_keys={source})
 
     @staticmethod
     def _normalize_snapshot_timestamp(value: Optional[datetime]) -> Optional[datetime]:
@@ -190,25 +222,25 @@ class BacktestRepository:
         if not results:
             return 0
 
+        saved_reviews = set()
+
         def _write(session) -> int:
+            saved_reviews.clear()
             candidate_ids = sorted(
                 {int(r.analysis_history_id) for r in results if r.analysis_history_id is not None}
             )
-            live_rows = (
-                session.execute(
-                    select(
-                        AnalysisHistory.id,
-                        AnalysisHistory.code,
-                        AnalysisHistory.query_id,
-                        AnalysisHistory.created_at,
-                    ).where(AnalysisHistory.id.in_(candidate_ids))
-                ).all()
-                if candidate_ids
-                else []
+            snapshots = select(
+                AnalysisHistory.id,
+                AnalysisHistory.code,
+                AnalysisHistory.query_id,
+                AnalysisHistory.created_at,
             )
             live_snapshots: Dict[int, Tuple[Optional[str], Optional[str], Optional[datetime]]] = {
                 int(row_id): (row_code, row_query_id, row_created_at)
-                for row_id, row_code, row_query_id, row_created_at in live_rows
+                for offset in range(0, len(candidate_ids), _ID_BATCH_SIZE)
+                for row_id, row_code, row_query_id, row_created_at in session.execute(
+                    snapshots.where(AnalysisHistory.id.in_(candidate_ids[offset:offset + _ID_BATCH_SIZE]))
+                )
             }
 
             valid_results: List[BacktestResult] = []
@@ -243,36 +275,27 @@ class BacktestRepository:
                 return 0
 
             if replace_existing:
-                analysis_ids = sorted(
-                    {int(r.analysis_history_id) for r in valid_results if r.analysis_history_id is not None}
-                )
-                key_pairs = sorted({(r.eval_window_days, r.engine_version) for r in valid_results})
-
-                if analysis_ids and key_pairs:
-                    for window_days, engine_version in key_pairs:
-                        session.execute(
-                            delete(BacktestResult).where(
-                                and_(
-                                    BacktestResult.analysis_history_id.in_(analysis_ids),
-                                    BacktestResult.eval_window_days == window_days,
-                                    BacktestResult.engine_version == engine_version,
-                                )
-                            )
-                        )
+                for condition in backtest_result_filters(map(_result_key, valid_results)):
+                    session.execute(delete(BacktestResult).where(condition))
 
             session.add_all(valid_results)
+            session.flush()
+            saved_reviews.update(_result_key(r) for r in valid_results if r.eval_status == "completed")
             return len(valid_results)
 
         try:
             if hasattr(self.db, "_run_write_transaction"):
-                return int(self.db._run_write_transaction("save_backtest_results_batch", _write))
-            with self.db.get_session() as session:
-                saved_count = _write(session)
-                session.commit()
-                return saved_count
+                saved_count = int(self.db._run_write_transaction("save_backtest_results_batch", _write))
+            else:
+                with self.db.get_session() as session:
+                    saved_count = _write(session)
+                    session.commit()
         except Exception as exc:
             logger.error(f"Failed to batch save backtest results: {exc}")
             raise
+        if saved_count and saved_reviews:
+            sync_magpie_after_commit(self.db, review_keys=saved_reviews)
+        return saved_count
 
     def get_results_paginated(
         self,

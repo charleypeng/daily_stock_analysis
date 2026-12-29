@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, Query
 
@@ -20,6 +20,7 @@ _CST = timezone(timedelta(hours=8))  # Beijing time (UTC+8)
 router = APIRouter()
 
 _VALID_PERIODS = {"today", "month", "all"}
+_TraceFilter = Annotated[Optional[str], Query(pattern="^[a-f0-9]{32}$", description="DSA analysis trace ID")]
 
 
 def _date_range(period: str):
@@ -36,6 +37,14 @@ def _date_range(period: str):
 
 def _normalize_period(period: str) -> str:
     return period if period in _VALID_PERIODS else "month"
+
+
+def _storage_range(start: datetime, end: datetime) -> tuple[datetime, datetime]:
+    """The API uses Beijing calendar days. LLMUsage stores server-local wall time."""
+    return (
+        start.replace(tzinfo=_CST).astimezone().replace(tzinfo=None),
+        end.replace(tzinfo=_CST).astimezone().replace(tzinfo=None),
+    )
 
 
 def _enrich_call_record(row: dict[str, Any]) -> dict[str, Any]:
@@ -56,6 +65,8 @@ def _build_summary_payload(period: str, from_dt: datetime, to_dt: datetime, data
         "from_date": from_dt.date().isoformat(),
         "to_date": to_dt.date().isoformat(),
         "total_calls": data.get("total_calls", 0),
+        "unpriced_calls": data.get("unpriced_calls", data.get("total_calls", 0)),
+        "reported_cost_usd": data.get("reported_cost_usd"),
         "total_prompt_tokens": data.get("total_prompt_tokens", 0),
         "total_completion_tokens": data.get("total_completion_tokens", 0),
         "total_tokens": data.get("total_tokens", 0),
@@ -73,10 +84,12 @@ def _build_summary_payload(period: str, from_dt: datetime, to_dt: datetime, data
 def get_usage_summary(
     period: str = Query("month", description="'today' | 'month' | 'all'"),
     db_manager: DatabaseManager = Depends(get_database_manager),
+    trace_id: _TraceFilter = None,
 ) -> UsageSummaryResponse:
     normalized_period = _normalize_period(period)
     from_dt, to_dt = _date_range(normalized_period)
-    data = db_manager.get_llm_usage_summary(from_dt, to_dt)
+    filters = {"trace_id": trace_id} if trace_id is not None else {}
+    data = db_manager.get_llm_usage_summary(*_storage_range(from_dt, to_dt), **filters)
     return UsageSummaryResponse(**_build_summary_payload(normalized_period, from_dt, to_dt, data))
 
 
@@ -90,11 +103,14 @@ def get_usage_dashboard(
     period: str = Query("month", description="'today' | 'month' | 'all'"),
     limit: int = Query(50, ge=1, le=200, description="Recent call records to include"),
     db_manager: DatabaseManager = Depends(get_database_manager),
+    trace_id: _TraceFilter = None,
 ) -> UsageDashboardResponse:
     normalized_period = _normalize_period(period)
     from_dt, to_dt = _date_range(normalized_period)
-    data = db_manager.get_llm_usage_summary(from_dt, to_dt)
-    records = db_manager.get_llm_usage_records(from_dt, to_dt, limit=limit)
+    filters = {"trace_id": trace_id} if trace_id is not None else {}
+    window = _storage_range(from_dt, to_dt)
+    data = db_manager.get_llm_usage_summary(*window, **filters)
+    records = db_manager.get_llm_usage_records(*window, limit=limit, **filters)
     payload = _build_summary_payload(normalized_period, from_dt, to_dt, data)
     payload["recent_calls"] = [_enrich_call_record(row) for row in records]
     return UsageDashboardResponse(**payload)

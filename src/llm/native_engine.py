@@ -24,6 +24,7 @@ Implements invariants P3-P7:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import itertools
 import json
 import logging
@@ -56,6 +57,7 @@ from src.llm.native_types import (
     NativeProviderBlockedError,
     NativeStreamChunk,
     NativeTimeoutError,
+    NativeUsage,
     PreparedRequest,
     check_http_200_html_response,
     check_in_band_json_error,
@@ -508,6 +510,34 @@ def _entry_secrets(
     )
 
 
+def _attach_usage_receipt(response: Any, headers: httpx.Headers, secrets: Iterable[str]) -> None:
+    """Keep only bounded route identifiers. Never persist a response header map."""
+    usage = response.usage
+    if usage is not None and not hasattr(usage, "receipt"):
+        return
+    receipt = {}
+    member = headers.get("x-magpie-model", "")
+    route = headers.get("x-magpie-route", "")
+    if (
+        0 < len(member) <= 128
+        and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_~:+.-]+(?:/[A-Za-z0-9_~:+.-]+)*", member)
+        and sanitize_error_message(member, secrets) == member
+    ):
+        receipt["gateway_model"] = member
+    if re.fullmatch(r"[1-9][0-9]{0,18}", route) and sanitize_error_message(route, secrets) == route:
+        receipt["gateway_route_id"] = route
+    if usage is None:
+        # A gateway can confirm the route without supplying any counters.
+        # A generic request ID by itself does not identify a gateway call.
+        if not receipt:
+            return
+        response.usage = usage = NativeUsage()
+    usage.receipt.update(receipt)
+    request_id = headers.get("x-request-id") or headers.get("request-id") or response.id
+    if isinstance(request_id, str) and 0 < len(request_id) <= 256 and request_id.isascii() and request_id.isprintable():
+        usage.receipt["request_fingerprint"] = hashlib.sha256(request_id.encode("utf-8")).hexdigest()
+
+
 def _collect_alias_origins(
     candidates: List[DeploymentSpec],
     *,
@@ -634,6 +664,16 @@ def execute_pooled_completion(
 ) -> NativeCompletionResponse:
     """Execute non-streaming completion capped at ``1 + num_retries`` total attempts."""
     max_attempts = 1 + max(0, int(num_retries))
+    # Tool continuations must stay on the issuing deployment. The router
+    # already scoped candidates to this alias and applied its cooldowns.
+    pinned_entry = None
+    if "_dsa_pinned_deployment_id" in kwargs:
+        kwargs = dict(kwargs)
+        pinned_id = kwargs.pop("_dsa_pinned_deployment_id")
+        pinned_entry = next((dep for dep in candidates if dep.deployment_id == pinned_id), None)
+        if pinned_entry is None:
+            raise NativeAPIError("Issuing deployment unavailable after tool action")
+        max_attempts = 1
     effective_sleep = sleep_fn if sleep_fn is not None else time.sleep
     bad_auth_ids: set[str] = set()
     tried_ids: List[str] = []
@@ -649,8 +689,8 @@ def execute_pooled_completion(
     multi_origin_pool = using_pool and len(pool_origins) > 1
 
     raw_timeout = kwargs.get("timeout")
-    if raw_timeout is None and candidates and candidates[0].timeout is not None:
-        raw_timeout = candidates[0].timeout
+    if raw_timeout is None and candidates:
+        raw_timeout = (pinned_entry or candidates[0]).timeout
     deadline = _compute_call_deadline(
         raw_timeout=raw_timeout,
         default_timeout=default_timeout,
@@ -671,7 +711,7 @@ def execute_pooled_completion(
             if cancel_check is not None:
                 cancel_check()
 
-            entry = _select_next_candidate(
+            entry = pinned_entry or _select_next_candidate(
                 attempt_idx=attempt_idx,
                 candidates=candidates,
                 pool=pool,
@@ -885,6 +925,7 @@ def execute_pooled_completion(
                 parsed._hidden_params["deployment_id"] = entry.deployment_id
                 parsed._hidden_params["protocol"] = entry.protocol
                 parsed._hidden_params["transport_engine"] = "native"
+                _attach_usage_receipt(parsed, resp_headers, secrets)
                 if using_pool and pool is not None:
                     pool.mark_success(entry.deployment_id)
                 return parsed
@@ -1107,6 +1148,7 @@ class NativeStreamWrapper:
                     cur_entry = self._entry
                     cur_byte_iter = self._byte_iter
                     cur_secrets = self._secrets
+                    cur_resp = self._resp
 
                 try:
                     self._check_deadline_and_cancel()
@@ -1122,6 +1164,10 @@ class NativeStreamWrapper:
                         chunk._hidden_params["deployment_id"] = cur_entry.deployment_id
                         chunk._hidden_params["protocol"] = cur_entry.protocol
                         chunk._hidden_params["transport_engine"] = "native"
+                        # A header-only observation on the first frame must
+                        # never overwrite actual usage with a later empty delta.
+                        if cur_resp is not None and (not emitted_any or chunk.usage is not None):
+                            _attach_usage_receipt(chunk, cur_resp.headers, cur_secrets)
                         emitted_any = True
                         yield chunk
 

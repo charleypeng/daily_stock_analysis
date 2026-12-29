@@ -235,6 +235,7 @@ class AgentOpinion:
     # Any extra payload the agent wants to pass downstream
     timestamp: float = 0.0
     source_evidence_ids: tuple[str, ...] = ()
+    skill_version: Optional[str] = None
 
     def __post_init__(self) -> None:
         """Clamp confidence while retaining whether its input was sample-safe."""

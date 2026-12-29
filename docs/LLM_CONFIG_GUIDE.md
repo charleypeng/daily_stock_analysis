@@ -65,6 +65,29 @@ LITELLM_FALLBACK_MODELS=openai/claude-sonnet-4-6
 - **自定义请求头**：需要附加网关/租户头时可设置 `LLM_<CHANNEL>_EXTRA_HEADERS={"X-Tenant":"demo"}`。
 - **互斥规则**：启用 `LLM_CHANNELS` 后，顶层零散的 `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` / `GEMINI_API_KEY` 等会被忽略（优先级：`YAML > LLM_CHANNELS > 单厂商 Key`）。
 
+### Magpie 模型网关与独立备用渠道（可选）
+
+在「设置 → AI 模型」添加自定义 OpenAI 兼容渠道，选择 Chat Completions，用服务端可访问的 `/v1` 地址拉取模型并测试连接。按 [Magpie 模型目录](https://usemagpie.ai/docs/integrate) 的实际 ID 替换下例中的模型及路由组。用不同地址、独立凭据和不同别名配置直连渠道，分别设置 `LLM_CUSTOM_API_KEY` 和 `LLM_SECONDARY_API_KEY`。示例不含凭据。有效的 YAML 模型表优先于渠道，渠道优先于单厂商 Key。
+
+```env
+LLM_CHANNELS=custom,secondary
+LLM_CUSTOM_PROTOCOL=openai
+LLM_CUSTOM_BASE_URL=https://gateway.example.org/v1
+LLM_CUSTOM_MODELS=provider/model,group/id
+LLM_SECONDARY_PROTOCOL=openai
+LLM_SECONDARY_BASE_URL=https://direct.example.org/v1
+LLM_SECONDARY_MODELS=backup
+LITELLM_MODEL=openai/provider/model
+AGENT_LITELLM_MODEL=openai/group/id
+LITELLM_FALLBACK_MODELS=openai/backup
+```
+
+渠道可直接保存 `provider/model` 和 `group/id`，选择主模型时使用带外层 `openai/` 的路由名。若目录 ID 本身是 `openai/foo`，手填渠道时使用 `openai/openai/foo`。问股 SSE 发送步骤、工具进度和最终答案，模型侧按轮次调用。研报流已通知进度后中断会停止重放。提交写操作后，即使工具超时，本轮 Agent 的后续请求也只发给最初要求写入的模型部署，并关闭自动重试。如果该部署不再可用，本轮就此停止。即使同一模型别名下还有其他地址或密钥，也不会把写入结果转交给它们。
+
+限流、断网或超时可在剩余预算内换用独立渠道。独立性按协议、主机和端口判断，同一地址的不同路径仍属同一来源。跨来源回退时，主路由和备用路由各自在原有重试上限内按可用部署数限制尝试次数。只有一个部署时，每条路由遇到限流只尝试一次，流式请求也不会再用非流式请求重复尝试。配置了总时限时，为后续独立路由预留一半剩余时间，最后一条路由可用全部剩余时间。
+
+桥接容器内的回环地址指向容器自身。优先使用同一私网内可解析的服务名或受保护的 HTTPS 地址。Linux 使用宿主网关时还需检查监听地址和防火墙。停用时先将普通和 Agent 主模型切到直连渠道，清理备用列表并移除网关渠道和凭据，再重新加载配置、测试直连。若使用 YAML，同步修改其路由。
+
 ### 原生云厂商直连（Azure / Cohere / Vertex AI / Amazon Bedrock）
 
 - **Azure OpenAI / Azure AI Foundry**（零额外依赖；支持 classic deployment、`/openai/v1` 与 Foundry `/models`，支持 `api-key` 或 `AZURE_AD_TOKEN`）：

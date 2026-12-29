@@ -28,6 +28,7 @@ from typing import (
     Mapping,
     Optional,
     Protocol,
+    Sequence,
     Tuple,
     runtime_checkable,
 )
@@ -744,6 +745,36 @@ class NativeUnifiedRouter:
             sleep_fn=self._sleep_fn,
             cancel_check=raise_if_stock_cancelled,
         )
+
+
+def fallback_route_limits(router: Any, models: Sequence[str], index: int) -> Tuple[Optional[int], bool]:
+    """Return the route's retry limit and whether a later origin needs time.
+
+    Cap both sides of an independent failover at the active deployments.
+    Check all origins, including cooling deployments, for independence.
+    Same-origin chains keep the existing router retry policy.
+    """
+    if not isinstance(router, NativeUnifiedRouter) or len(models) < 2:
+        return None, False
+
+    def origins(alias: str) -> set:
+        return {url_origin(d.endpoint_url) for d in router.pool.get_alias_deployments(alias)}
+
+    model = models[index]
+    current = origins(model)
+    if not current or None in current:
+        return None, False
+    # Check later routes first. The last independent fallback can use all
+    # remaining time, but must not cycle over the same credentials again.
+    for position in reversed(range(len(models))):
+        alias = models[position]
+        if alias == model:
+            continue
+        other = origins(alias)
+        if other and None not in other and current.isdisjoint(other):
+            available = router.pool.peek_candidates(model)
+            return min(router._num_retries, max(0, len(available) - 1)), position > index
+    return None, False
 
 
 class NativeUnifiedTransport:

@@ -10,9 +10,8 @@ Provides:
 3. **Skill performance tracking** — per-skill win-rate and
    signal accuracy for auto-weighting.
 
-Storage uses the existing SQLAlchemy database layer
-(``AnalysisHistory`` + ``BacktestResult`` tables) rather than
-introducing a new store.
+Uses existing History and Backtest data. The optional Magpie integration is
+scoped to the configured personal project.
 
 .. note::
    Memory features are gated behind ``AGENT_MEMORY_ENABLED=true``.
@@ -23,8 +22,12 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+
+from src.analysis_memory_prompt import current_memory_window, structured_advice
 
 logger = logging.getLogger(__name__)
 
@@ -137,13 +140,16 @@ class AgentMemory:
         Returns structured entries that can be injected into agent
         context for learning from past predictions.
         """
-        if not self.enabled:
+        if not self.enabled or not str(stock_code or "").strip():
             return []
 
         try:
             from src.storage import get_db
             db = get_db()
-            records = db.get_analysis_history(code=stock_code, limit=limit)
+            as_of, query_id = current_memory_window()
+            records = db.get_analysis_history(
+                code=stock_code, limit=limit, as_of=as_of or datetime.now(timezone.utc), exclude_query_id=query_id,
+            )
             entries = []
             for r in records:
                 raw_result: Dict[str, Any] = {}
@@ -157,17 +163,18 @@ class AgentMemory:
                 elif isinstance(getattr(r, "raw_result", None), dict):
                     raw_result = dict(r.raw_result)
 
-                signal = raw_result.get("decision_type") or getattr(r, "operation_advice", "") or "hold"
-                price_at_analysis = raw_result.get("current_price")
-                if price_at_analysis is None:
+                signal = structured_advice(r) or "unknown"
+                try:
+                    price_at_analysis = float(raw_result.get("current_price") or 0.0)
+                except (TypeError, ValueError, OverflowError):
                     price_at_analysis = 0.0
-
+                score = getattr(r, "sentiment_score", None)
                 entries.append(AnalysisMemoryEntry(
                     stock_code=stock_code,
                     date=(r.created_at.date().isoformat() if getattr(r, "created_at", None) else ""),
                     signal=signal,
-                    sentiment_score=getattr(r, "sentiment_score", 50) or 50,
-                    price_at_analysis=float(price_at_analysis or 0.0),
+                    sentiment_score=score if type(score) is int and 0 <= score <= 100 else 50,
+                    price_at_analysis=price_at_analysis if math.isfinite(price_at_analysis) else 0.0,
                     was_correct=None,
                 ))
             return entries
@@ -194,7 +201,8 @@ class AgentMemory:
             from src.services.decision_signal_outcome_service import (
                 DecisionSignalOutcomeService,
             )
-            payload = DecisionSignalOutcomeService().get_stock_review(stock_code)
+            as_of, _ = current_memory_window()
+            payload = DecisionSignalOutcomeService().get_stock_review(stock_code, as_of=as_of or datetime.now(timezone.utc))
             return DecisionSignalReview(
                 stock_code=str(payload.get("stock_code") or stock_code),
                 sample_size=int(payload.get("sample_size") or 0),
@@ -289,7 +297,7 @@ class AgentMemory:
             from src.services.backtest_service import BacktestService
             service = BacktestService()
             summary = service.get_skill_summary(skill_id)
-            if summary:
+            if summary and self._summary_available(summary):
                 return {
                     "available": True,
                     "win_rate": summary.get("win_rate", 0.5),
@@ -355,6 +363,21 @@ class AgentMemory:
     # Internal
     # -----------------------------------------------------------------
 
+    @staticmethod
+    def _summary_available(summary: Dict[str, Any]) -> bool:
+        """Mutable backtest rollups cannot be reconstructed before their computation."""
+        as_of, _ = current_memory_window()
+        if as_of is None:
+            return True
+        from src.storage import memory_cutoff
+
+        try:
+            computed = datetime.fromisoformat(str(summary.get("computed_at")))
+        except ValueError:
+            return False
+        # BacktestSummary.computed_at is stored as local time.
+        return computed.astimezone(timezone.utc) <= memory_cutoff(as_of)
+
     def _get_accuracy_stats(
         self,
         agent_name: str,
@@ -374,7 +397,7 @@ class AgentMemory:
                 # Global summary across all analyses
                 summary = service.get_global_summary() if hasattr(service, "get_global_summary") else None
 
-            if summary:
+            if summary and self._summary_available(summary):
                 return {
                     "total": summary.get("total_evaluations", 0),
                     "accuracy": summary.get("win_rate", 0.5),

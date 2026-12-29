@@ -216,8 +216,18 @@ class DecisionSignalOutcomeRepository:
         horizons: Optional[List[str]] = None,
         statuses: Optional[List[str]] = None,
         stock_codes: Optional[List[str]] = None,
+        available_by: Optional[datetime] = None,
     ) -> List[OutcomeStatsRow]:
         conditions = [DecisionSignalOutcomeRecord.engine_version == engine_version]
+        if available_by is not None:
+            # These tables retain only the latest version. A row updated after
+            # the cutoff cannot supply the original contents for replay.
+            for model in (DecisionSignalRecord, DecisionSignalOutcomeRecord):
+                conditions.extend([model.created_at <= available_by, model.updated_at <= available_by])
+            conditions.append(
+                (DecisionSignalOutcomeRecord.anchor_date.is_(None))
+                | (DecisionSignalOutcomeRecord.anchor_date <= available_by.date())
+            )
         if horizons:
             conditions.append(DecisionSignalOutcomeRecord.horizon.in_(horizons))
         if statuses:
@@ -253,7 +263,9 @@ class DecisionSignalOutcomeRepository:
                 .limit(1)
             ).scalar_one_or_none()
 
-    def list_feedback_reason_codes(self, *, signal_ids: List[int]) -> List[str]:
+    def list_feedback_reason_codes(
+        self, *, signal_ids: List[int], available_by: Optional[datetime] = None,
+    ) -> List[str]:
         """Return non-empty ``not_useful`` feedback reason codes for the given signals.
 
         Used by review aggregation to surface common miss reasons without
@@ -263,14 +275,20 @@ class DecisionSignalOutcomeRepository:
         """
         if not signal_ids:
             return []
+        conditions = [
+            DecisionSignalFeedbackRecord.signal_id.in_(signal_ids),
+            DecisionSignalFeedbackRecord.feedback_value == "not_useful",
+            DecisionSignalFeedbackRecord.reason_code.isnot(None),
+        ]
+        if available_by is not None:
+            conditions.extend([
+                DecisionSignalFeedbackRecord.created_at <= available_by,
+                DecisionSignalFeedbackRecord.updated_at <= available_by,
+            ])
         with self.db.get_session() as session:
             rows = session.execute(
                 select(DecisionSignalFeedbackRecord.reason_code)
-                .where(
-                    DecisionSignalFeedbackRecord.signal_id.in_(signal_ids),
-                    DecisionSignalFeedbackRecord.feedback_value == "not_useful",
-                    DecisionSignalFeedbackRecord.reason_code.isnot(None),
-                )
+                .where(*conditions)
             ).scalars().all()
             return [str(code) for code in rows if code]
 

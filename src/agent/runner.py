@@ -26,7 +26,7 @@ from concurrent.futures import FIRST_COMPLETED, wait
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from src.agent.llm_adapter import LLMToolAdapter
+from src.agent.llm_adapter import LLMResponse, LLMToolAdapter
 from src.agent.dashboard_payload import sanitize_agent_dashboard_payload
 from src.agent.news_evidence import (
     NewsEvidenceAccumulator,
@@ -44,6 +44,7 @@ from src.agent.tools.execution import (
     _execute_prepared_tool_call,
     _guard_tool_stock_scope,
     _is_non_retriable_tool_result,
+    _is_side_effecting_tool,
     _is_stock_scoped_tool,
     _normalize_guard_stock_code,
     _normalize_tool_stock_code,
@@ -68,7 +69,7 @@ from src.core.stock_execution_context import (
     stock_child_thread_pool,
     track_stock_worker_abandonment,
 )
-from src.llm.usage import should_persist_usage_telemetry
+from src.llm.usage import parse_usage_count, should_persist_usage_telemetry
 from src.utils.data_processing import normalize_report_signal_attribution
 from src.storage import persist_llm_usage as _persist_usage
 
@@ -149,7 +150,7 @@ class RunLoopResult:
 _TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens"})
 
 
-def _is_truncated_finish_reason(finish_reason: Any) -> bool:
+def is_truncated_finish_reason(finish_reason: Any) -> bool:
     """Return True when the provider stop/finish reason indicates output truncation."""
     if not isinstance(finish_reason, str):
         return False
@@ -460,6 +461,16 @@ def _build_budget_guard_result(
 # Core loop
 # ============================================================
 
+def record_agent_usage(response: LLMResponse) -> int:
+    """Charge reported tokens unless the ledger confirmed the same receipt twice."""
+    model = getattr(response, "model", "") or response.provider
+    usage = getattr(response, "usage", None) or {}
+    if model and model != "error" and should_persist_usage_telemetry(usage):
+        if _persist_usage(usage, model, call_type="agent") is False:
+            return 0
+    return parse_usage_count(usage.get("total_tokens")) or 0
+
+
 def run_agent_loop(
     *,
     messages: List[Dict[str, Any]],
@@ -475,6 +486,9 @@ def run_agent_loop(
     task_type: Optional[Any] = None,
     upstream_tool_failures: Sequence[ToolFailureFact] = (),
     hmac_secret: Optional[bytes] = None,
+    role_model: Optional[str] = None,
+    take_model_call: Optional[Callable[[], bool]] = None,
+    token_budget: Optional[int] = None,
 ) -> RunLoopResult:
     """Execute the ReAct LLM ↔ tool loop.
 
@@ -488,6 +502,8 @@ def run_agent_loop(
         tool_registry: Registry of callable tools.
         llm_adapter: LLM backend (handles multi-provider fallback).
         max_steps: Maximum number of LLM round-trips.
+        token_budget: Stop subsequent calls and tool dispatch when the
+            reported token count reaches this threshold.
         progress_callback: Optional callback receiving progress dicts.
         thinking_labels: Override map of tool_name → friendly label.
         max_wall_clock_seconds: Optional overall timeout budget for the loop.
@@ -509,6 +525,9 @@ def run_agent_loop(
     start_time = time.time()
     tool_calls_log: List[Dict[str, Any]] = []
     non_retriable_tool_results: Dict[str, str] = {}
+    pinned_model: Optional[str] = None
+    pinned_deployment_id: Optional[str] = None
+    completed_actions: Dict[str, Tuple[str, str]] = {}
     failure_ledger = ToolFailureLedger(
         task_type=normalize_task_type(task_type),
         hmac_secret=hmac_secret,
@@ -603,6 +622,13 @@ def run_agent_loop(
 
         # --- LLM call ---
         raise_if_stock_cancelled()
+        exhausted = token_budget is not None and total_tokens >= token_budget
+        if exhausted or (take_model_call is not None and not take_model_call()):
+            return _finish(RunLoopResult(
+                success=False, error="Agent token budget exhausted" if exhausted else "Multi-agent call budget exhausted",
+                failure_reason=StageFailureReason.BUDGET_SKIP, messages=messages, total_steps=step,
+                total_tokens=total_tokens, provider=provider_used, models_used=models_used, tool_calls_log=tool_calls_log,
+            ))
         advisory = failure_ledger.format_advisory(upstream_facts=upstream_tool_failures)
         call_messages = (
             inject_advisory_into_call_messages(messages, advisory)
@@ -613,16 +639,18 @@ def run_agent_loop(
             call_messages,
             tool_decls,
             timeout=remaining_timeout,
+            **({"pinned_model": pinned_model} if pinned_model else {}),
+            **({"pinned_deployment_id": pinned_deployment_id} if pinned_deployment_id else {}),
+            **({"role_model": role_model} if role_model else {}),
         )
-        raise_if_stock_cancelled()
+        # Record a received usage receipt even on late cancellation. Check the
+        # cancellation before handing the result to any tool or consumer.
         provider_used = response.provider
-        total_tokens += (response.usage or {}).get("total_tokens", 0)
+        total_tokens += record_agent_usage(response)
         m = getattr(response, "model", "") or response.provider
         if m and m != "error":
             models_used.append(m)
-        model_for_usage = m or response.provider
-        if model_for_usage and model_for_usage != "error" and should_persist_usage_telemetry(response.usage):
-            _persist_usage(response.usage, model_for_usage, call_type="agent")
+        raise_if_stock_cancelled()
 
         remaining_timeout = _remaining_timeout_seconds(start_time, max_wall_clock_seconds)
         if remaining_timeout is not None and remaining_timeout <= 0:
@@ -644,7 +672,7 @@ def run_agent_loop(
             if isinstance(raw_finish_reason, str) and raw_finish_reason.strip()
             else None
         )
-        if response.provider != "error" and _is_truncated_finish_reason(finish_reason):
+        if response.provider != "error" and is_truncated_finish_reason(finish_reason):
             if response.tool_calls:
                 trunc_error = (
                     f"LLM response truncated (finish_reason={finish_reason}) "
@@ -679,6 +707,13 @@ def run_agent_loop(
             ))
 
         if response.tool_calls:
+            # There can be no follow-up turn to consume these reads.
+            if token_budget is not None and total_tokens >= token_budget:
+                return _finish(RunLoopResult(
+                    success=False, error="Agent token budget exhausted",
+                    failure_reason=StageFailureReason.BUDGET_SKIP, messages=messages, total_steps=step + 1,
+                    total_tokens=total_tokens, provider=provider_used, models_used=models_used, tool_calls_log=tool_calls_log,
+                ))
             # ---- tool execution branch ----
             safe_logged_names = [
                 safe_semantic_tool_name(
@@ -731,7 +766,18 @@ def run_agent_loop(
                 tool_wait_timeout_seconds=remaining_timeout,
                 stock_scope=stock_scope,
                 failure_ledger=failure_ledger,
+                completed_actions=completed_actions,
             )
+
+            # Even a timed-out write may have committed. Never switch models or
+            # retry the continuation after an action was submitted.
+            if not pinned_model and any(
+                _is_side_effecting_tool(tool_registry, entry["tool"])
+                and not entry.get("guarded") and not entry["cached"]
+                for entry in tool_calls_log[-len(response.tool_calls):]
+            ):
+                pinned_model = response.model
+                pinned_deployment_id = getattr(response, "deployment_id", None)
 
             # Append tool results preserving original call order
             tc_order = {tc.id: i for i, tc in enumerate(response.tool_calls)}
@@ -1190,6 +1236,7 @@ def _execute_tools(
     tool_wait_timeout_seconds: Optional[float] = None,
     stock_scope: Optional[StockScope] = None,
     failure_ledger: Optional[ToolFailureLedger] = None,
+    completed_actions: Optional[Dict[str, Tuple[str, str]]] = None,
 ) -> List[Dict[str, Any]]:
     """Execute one or more tool calls, returning ordered result dicts.
 
@@ -1375,6 +1422,8 @@ def _execute_tools(
                     timed_out=True,
                 )
 
+        if success and prepared.is_side_effecting and prepared.cache_key and completed_actions is not None:
+            completed_actions[prepared.cache_key] = (result_str, model_result_str)
         return _emit_tool_done_and_record(
             tc_item,
             result_str=result_str,
@@ -1427,6 +1476,16 @@ def _execute_tools(
         if prepared.guard_result is not None:
             obs = _execute_prepared_tool_call(prepared)
             _commit_observation(tc, prepared, timed_out=False, obs=obs)
+            continue
+
+        # A repeated successful action may have a new provider call ID. Return
+        # its previous result without executing the same write a second time.
+        if prepared.is_side_effecting and completed_actions and prepared.cache_key in completed_actions:
+            raw, safe = completed_actions[prepared.cache_key]
+            _emit_tool_done_and_record(
+                tc, result_str=raw, model_result_str=safe, success=True, dur=0.0,
+                cached=True, timed_out=False, guard_result=None,
+            )
             continue
 
         # 3. Legacy non-retriable cache fallback (active when failure_ledger is None or pre-seeded)
@@ -1533,7 +1592,7 @@ def _execute_tools(
             ctx.run(TOOL_CANCEL_EVENT.set, cancel_event)
             staged_news: Optional[NewsEvidenceAccumulator] = None
             if parent_news_evidence is not None:
-                staged_news = NewsEvidenceAccumulator()
+                staged_news = parent_news_evidence.stage()
                 ctx.run(set_news_evidence_accumulator, staged_news)
             deadline_holder: List[Optional[float]] = [None]
             w_state = {"started": False, "exited": False, "abandoned": False}

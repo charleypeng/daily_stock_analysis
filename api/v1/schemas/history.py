@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from api.v1.schemas.market_phase import MarketPhaseSummary
 from api.v1.schemas.research_artifact import ResearchArtifact
 from src.schemas.decision_action import DecisionAction
+from src.services.news_citations import NewsCitation
 
 
 class HistoryItem(BaseModel):
@@ -317,6 +318,7 @@ class ReportDetails(BaseModel):
     """报告详情区"""
 
     news_content: Optional[str] = Field(None, description="新闻摘要")
+    news_citations: Optional[List[NewsCitation]] = Field(None, max_length=5, description="分析时使用的外部新闻引用")
     empty_news_disclosure: Optional[str] = Field(
         None,
         description="新闻检索未执行或零命中时的用户可见披露",

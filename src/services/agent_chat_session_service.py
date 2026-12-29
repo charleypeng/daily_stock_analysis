@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional
 
 from src.agent.factory import normalize_requested_skill_ids
@@ -110,6 +110,7 @@ class ResolvedChatTurn:
     confirm_stock: bool = False
     clarification: Optional[str] = None
     compatibility_disposition: str = "invalidate"
+    memory_section: str = field(default="", repr=False)
 
 
 class AgentChatSessionService:
@@ -191,7 +192,25 @@ class AgentChatSessionService:
         snapshot = self.db.read_chat_session_snapshot(session_id)
         if snapshot["session_generation"] != generation:
             raise ChatSessionStateConflict()
-        return self._resolve_session_turn(config, snapshot, message, requested_skill_ids, context=context)
+        turn = self._resolve_session_turn(config, snapshot, message, requested_skill_ids, context=context)
+        project = getattr(config, "magpie_memory_project", "")
+        scope = turn.stock_scope
+        active = turn.active_stock_context
+        if (not isinstance(project, str) or not project or not active or turn.clarification is not None
+                or not scope.strict or scope.mode == "compare" or len(scope.identities) != 1
+                or scope.identities[0] != _identity(active)):
+            return turn
+
+        # Only this server-resolved Web turn has a confirmed subject. Ignore
+        # client-supplied memory, account IDs, as-of dates and session prefixes.
+        from src.analysis_memory_prompt import build_analysis_memory_section
+        from src.report_language import normalize_report_language
+
+        section = build_analysis_memory_section(
+            active["stock_code"], db=self.db, config=config, magpie_only=True,
+            report_language=normalize_report_language(turn.effective_context.get("report_language")),
+        )
+        return replace(turn, memory_section=section)
 
     def _resolve_session_turn(
         self, config: Any, snapshot: Dict[str, Any], message: str,

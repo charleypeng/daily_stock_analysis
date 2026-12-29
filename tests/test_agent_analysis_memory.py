@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -12,6 +13,7 @@ from src.agent.memory import AgentMemory, DecisionSignalReview
 from src.agent.orchestrator import AgentOrchestrator
 from src.agent.protocols import AgentContext
 from src.agent.tools.registry import ToolRegistry
+from src.analysis_memory_prompt import current_memory_window
 from src.enums import ReportType
 
 
@@ -163,6 +165,7 @@ def test_pipeline_agent_path_passes_memory_section_into_initial_context():
 
         def _capture_run(task, context=None):
             captured["context"] = dict(context or {})
+            captured["window"] = current_memory_window()
             return SimpleNamespace(
                 success=True,
                 provider="agent-provider",
@@ -178,11 +181,15 @@ def test_pipeline_agent_path_passes_memory_section_into_initial_context():
                 stock_name="天音控股",
                 realtime_quote=None,
                 chip_data=None,
+                market_phase_context={"market_local_time": "2024-01-02T14:30:00+08:00"},
             )
 
         assert captured["context"]["analysis_memory_section"] == SECTION
         mock_memory.assert_called_once()
         assert mock_memory.call_args.kwargs["exclude_query_id"] == "q-agent-memory"
+        assert mock_memory.call_args.kwargs["as_of"] == datetime.fromisoformat("2024-01-02T14:30:00+08:00")
+        assert captured["window"] == (mock_memory.call_args.kwargs["as_of"], "q-agent-memory")
+        assert current_memory_window() == (None, None)
         saved_snapshot = pipeline.db.save_analysis_history.call_args.kwargs["context_snapshot"]
         assert "analysis_memory_section" not in str(saved_snapshot)
         assert "历史分析参考" not in str(saved_snapshot)

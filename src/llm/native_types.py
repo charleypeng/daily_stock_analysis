@@ -931,6 +931,9 @@ class NativeUsage:
     prompt_tokens_details: Optional[Dict[str, Any]] = None
     completion_tokens_details: Optional[Dict[str, Any]] = None
     extra: Dict[str, Any] = field(default_factory=dict)
+    # Local transport observations never go back into provider JSON or prompts.
+    receipt: Dict[str, str] = field(default_factory=dict, repr=False)
+    invalid_counts: bool = False
 
     def model_dump(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {}

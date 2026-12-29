@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional
 
 from api.v1.schemas.research_artifact import ResearchArtifact
+from src.services.news_citations import stored_news_citations
 
 
 _BULLISH_ACTIONS = {"buy", "add"}
@@ -37,7 +38,7 @@ def build_research_artifact(
         else f"report:{stock_code}:{query_id}" if query_id else f"report:{stock_code}"
     )
 
-    evidence = _build_evidence(details, context_overview)
+    evidence = _build_evidence(details, context_overview, stock_code)
     if evidence_items is not None:
         evidence.extend(dict(item) for item in evidence_items)
 
@@ -93,7 +94,7 @@ def _build_thesis(summary: Any) -> Dict[str, Any]:
     }
 
 
-def _build_evidence(details: Any, context_overview: Any) -> List[Dict[str, Any]]:
+def _build_evidence(details: Any, context_overview: Any, stock_code: str) -> List[Dict[str, Any]]:
     evidence: List[Dict[str, Any]] = []
     blocks = _value(context_overview, "blocks") or []
     for index, block in enumerate(blocks):
@@ -115,6 +116,19 @@ def _build_evidence(details: Any, context_overview: Any) -> List[Dict[str, Any]]
             },
         })
 
+    citations = stored_news_citations({"news_citations": _value(details, "news_citations")}, stock_code)
+    for item in citations:
+        evidence.append({
+            "id": item.evidence_id, "source_type": "news",
+            "title": item.title, "source": item.source, "url": item.url,
+            "as_of": item.published_at,
+            "quality_level": "usable" if item.page_verified else "limited",
+            "metadata": {
+                "canonical_id": item.canonical_id, "provider": "Magpie",
+                "published_at": item.published_at, "retrieved_at": item.retrieved_at,
+                "page_verified": item.page_verified,
+            },
+        })
     if _value(details, "news_content") or _value(details, "empty_news_disclosure"):
         has_news_content = bool(_value(details, "news_content"))
         evidence.append({
