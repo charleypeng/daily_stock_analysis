@@ -437,9 +437,21 @@ export interface CandlestickPatternEvidence {
   confirmedDate: string;
 }
 
+export interface NewsCitation {
+  evidenceId: string;
+  canonicalId: string;
+  title: string;
+  url: string;
+  source: string;
+  publishedAt?: string | null;
+  retrievedAt: string;
+  pageVerified: boolean;
+}
+
 /** Details section */
 export interface ReportDetails {
   newsContent?: string;
+  newsCitations?: NewsCitation[] | null;
   emptyNewsDisclosure?: string;
   rawResult?: Record<string, unknown>;
   contextSnapshot?: Record<string, unknown> & { marketReviewPayload?: MarketReviewPayload };

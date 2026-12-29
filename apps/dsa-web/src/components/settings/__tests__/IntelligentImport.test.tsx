@@ -257,6 +257,53 @@ describe('IntelligentImport', () => {
     expect(textarea).toHaveValue('');
   });
 
+  it('only saves reviewed image candidates when the user explicitly merges', async () => {
+    extractFromImage.mockResolvedValueOnce({
+      codes: ['600519', '00700'],
+      items: [
+        { code: '600519', name: 'Example A', confidence: 'high' },
+        { code: '00700', name: 'Example B', confidence: 'low' },
+      ],
+    });
+    update.mockResolvedValueOnce({ success: true });
+    const { container } = render(
+      <IntelligentImport stockListValue="AAPL" configVersion="v1" maskToken="******" onMerged={onMerged} />,
+    );
+    const image = new File(['image'], 'watch.png', { type: 'image/png' });
+    fireEvent.change(container.querySelectorAll('input[type="file"]')[0], { target: { files: [image] } });
+    await screen.findByText('00700');
+    const [high, low] = screen.getAllByRole('checkbox');
+    expect(high).toBeChecked();
+    expect(low).not.toBeChecked();
+    fireEvent.click(high);
+    fireEvent.click(low);
+    expect(update).not.toHaveBeenCalled();
+    expect(onMerged).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '合并到自选股' }));
+    await waitFor(() => expect(onMerged).toHaveBeenCalledWith('AAPL,00700'));
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows pasting codes after failed image recognition without writing settings', async () => {
+    extractFromImage.mockRejectedValueOnce(new Error('Image unavailable'));
+    parseImport.mockResolvedValueOnce({ codes: ['600519'] });
+    const { container } = render(
+      <IntelligentImport stockListValue="AAPL" configVersion="v1" maskToken="******" onMerged={onMerged} />,
+    );
+    const image = new File(['image'], 'watch.png', { type: 'image/png' });
+    fireEvent.change(container.querySelectorAll('input[type="file"]')[0], { target: { files: [image] } });
+    const parse = screen.getByRole('button', { name: '解析' });
+    fireEvent.change(screen.getByPlaceholderText('或粘贴 CSV/Excel 复制的文本...'), {
+      target: { value: '600519' },
+    });
+    await waitFor(() => expect(parse).toBeEnabled());
+    fireEvent.click(parse);
+    await screen.findByText('600519');
+    expect(parseImport).toHaveBeenCalledWith(undefined, '600519');
+    expect(update).not.toHaveBeenCalled();
+    expect(onMerged).not.toHaveBeenCalled();
+  });
+
   it('ignores late extractFromImage resolution after unmount', async () => {
     let resolveExtract!: (value: unknown) => void;
     extractFromImage.mockImplementationOnce(

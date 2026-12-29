@@ -12,6 +12,7 @@ export type UsageCallTypeBreakdown = {
 };
 
 export type UsageModelBreakdown = {
+  reportedCostUsd?: number | null;
   model: string;
   calls: number;
   promptTokens: number;
@@ -21,6 +22,11 @@ export type UsageModelBreakdown = {
 };
 
 export type UsageCallRecord = {
+  traceId?: string | null;
+  routeModel?: string | null;
+  gatewayModel?: string | null;
+  gatewayRouteId?: string | null;
+  reportedCostUsd?: number | null;
   id: number;
   calledAt: string;
   callType: string;
@@ -32,6 +38,8 @@ export type UsageCallRecord = {
 };
 
 export type UsageDashboard = {
+  unpricedCalls?: number;
+  reportedCostUsd?: number | null;
   period: UsagePeriod;
   fromDate: string;
   toDate: string;
@@ -45,11 +53,12 @@ export type UsageDashboard = {
 };
 
 export const usageApi = {
-  getDashboard: async (params: { period?: UsagePeriod; limit?: number } = {}): Promise<UsageDashboard> => {
+  getDashboard: async (params: { period?: UsagePeriod; limit?: number; traceId?: string } = {}): Promise<UsageDashboard> => {
     const response = await apiClient.get<Record<string, unknown>>('/api/v1/usage/dashboard', {
       params: {
         period: params.period ?? 'month',
         limit: params.limit ?? 50,
+        ...(params.traceId ? { trace_id: params.traceId } : {}),
       },
     });
 

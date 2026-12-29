@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Clock3, Cpu, Database, Gauge, RefreshCw } from 'lucide-react';
+import { Activity, CircleDollarSign, Clock3, Cpu, Database, Gauge, RefreshCw } from 'lucide-react';
 import { usageApi, type UsageDashboard, type UsageModelBreakdown, type UsagePeriod } from '../api/usage';
 import type { ParsedApiError } from '../api/error';
 import { ApiErrorAlert, AppPage, Card, EmptyState, PageHeader, StatCard } from '../components/common';
@@ -72,6 +72,14 @@ function buildParsedError(error: unknown, t: Translate): ParsedApiError {
   };
 }
 
+function reportedCost(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  if (value !== 0 && Math.abs(value) < 0.000001) return `USD ${value.toExponential(2)}`;
+  return value.toLocaleString('en-US', {
+    style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6,
+  });
+}
+
 const ModelUsageCard: React.FC<{ model: UsageModelBreakdown; language: UiLanguage; t: Translate }> = ({ model, language, t }) => {
   return (
     <Card padding="sm" className="rounded-lg">
@@ -84,7 +92,7 @@ const ModelUsageCard: React.FC<{ model: UsageModelBreakdown; language: UiLanguag
           {formatNumber(model.totalTokens, language)} tokens
         </span>
       </div>
-      <div className="mt-4 grid grid-cols-3 gap-3 text-sm">
+      <div className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
         <div>
           <p className="text-xs text-secondary-text">Prompt</p>
           <p className="mt-1 font-medium text-foreground">{formatNumber(model.promptTokens, language)}</p>
@@ -96,6 +104,10 @@ const ModelUsageCard: React.FC<{ model: UsageModelBreakdown; language: UiLanguag
         <div>
           <p className="text-xs text-secondary-text">{t('usage.maxSingleCall')}</p>
           <p className="mt-1 font-medium text-foreground">{formatNumber(model.maxTotalTokens, language)}</p>
+        </div>
+        <div>
+          <p className="text-xs text-secondary-text">{t('usage.costColumn')}</p>
+          <p className="mt-1 break-words font-medium text-foreground">{reportedCost(model.reportedCostUsd)}</p>
         </div>
       </div>
     </Card>
@@ -186,8 +198,8 @@ const TokenUsagePage: React.FC = () => {
         {error ? <ApiErrorAlert error={error} actionLabel={t('common.retry')} onAction={() => void loadDashboard()} /> : null}
 
         {loading && !dashboard ? (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, index) => (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+            {Array.from({ length: 5 }).map((_, index) => (
               <div key={index} className="h-28 animate-pulse rounded-2xl border border-border/70 bg-card/60" />
             ))}
           </div>
@@ -195,11 +207,19 @@ const TokenUsagePage: React.FC = () => {
 
         {dashboard ? (
           <>
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <StatCard label={t('usage.totalTokens')} value={formatNumber(dashboard.totalTokens, language)} hint={t('usage.dateRange', { from: dashboard.fromDate, to: dashboard.toDate })} icon={<Database className="h-5 w-5" />} tone="primary" />
+            <div className="grid gap-4 text-balance md:grid-cols-2 xl:grid-cols-5 [&_p]:tracking-wide">
+              <StatCard label={t('usage.totalTokens')} value={formatNumber(dashboard.totalTokens, language)} hint={<span className="text-xs">{t('usage.dateRange', { from: dashboard.fromDate, to: dashboard.toDate })}</span>} icon={<Database className="h-5 w-5" />} tone="primary" />
               <StatCard label={t('usage.totalCalls')} value={formatNumber(dashboard.totalCalls, language)} hint={t('usage.totalCallsHint')} icon={<Activity className="h-5 w-5" />} />
               <StatCard label={t('usage.promptTokens')} value={formatNumber(dashboard.totalPromptTokens, language)} hint={t('usage.promptTokensHint')} icon={<Cpu className="h-5 w-5" />} />
               <StatCard label={t('usage.completionTokens')} value={formatNumber(dashboard.totalCompletionTokens, language)} hint={t('usage.completionTokensHint')} icon={<Gauge className="h-5 w-5" />} />
+              <StatCard
+                label={t('usage.cost')}
+                value={reportedCost(dashboard.unpricedCalls ? null : dashboard.reportedCostUsd)}
+                hint={dashboard.unpricedCalls
+                  ? t('usage.unpriced', { count: formatNumber(dashboard.unpricedCalls, language) })
+                  : t('usage.costHint')}
+                icon={<CircleDollarSign className="h-5 w-5" />}
+              />
             </div>
 
             {dashboard.totalCalls === 0 ? (
@@ -258,7 +278,7 @@ const TokenUsagePage: React.FC = () => {
               </div>
               <div className="overflow-hidden rounded-2xl border border-border/70 bg-card/75 shadow-soft-card">
                 <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-border/70 text-sm">
+                  <table aria-label={t('usage.recentCalls')} className="min-w-full divide-y divide-border/70 text-sm">
                     <thead className="bg-surface-2/70 text-left text-xs uppercase tracking-[0.16em] text-secondary-text">
                       <tr>
                         <th className="px-4 py-3 font-medium">{t('usage.table.time')}</th>
@@ -267,6 +287,7 @@ const TokenUsagePage: React.FC = () => {
                         <th className="px-4 py-3 text-right font-medium">Prompt</th>
                         <th className="px-4 py-3 text-right font-medium">Completion</th>
                         <th className="px-4 py-3 text-right font-medium">Total</th>
+                        <th className="px-4 py-3 text-right font-medium">{t('usage.costColumn')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/60">
@@ -276,15 +297,21 @@ const TokenUsagePage: React.FC = () => {
                           <td className="whitespace-nowrap px-4 py-3 text-foreground">{getCallTypeLabel(item.callType, t)}</td>
                           <td className="min-w-56 px-4 py-3">
                             <div className="max-w-[18rem] truncate font-medium text-foreground">{item.model}</div>
+                            {item.routeModel && item.routeModel !== item.model ? (
+                              <div className="max-w-[18rem] truncate text-xs text-secondary-text">
+                                {t('usage.routeModel', { model: item.routeModel })}
+                              </div>
+                            ) : null}
                             {item.stockCode ? <div className="text-xs text-secondary-text">{item.stockCode}</div> : null}
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-right text-secondary-text">{formatNumber(item.promptTokens, language)}</td>
                           <td className="whitespace-nowrap px-4 py-3 text-right text-secondary-text">{formatNumber(item.completionTokens, language)}</td>
                           <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-foreground">{formatNumber(item.totalTokens, language)}</td>
+                          <td className="whitespace-nowrap px-4 py-3 text-right text-foreground">{reportedCost(item.reportedCostUsd)}</td>
                         </tr>
                       )) : (
                         <tr>
-                          <td colSpan={6} className="px-4 py-8 text-center text-secondary-text">{t('usage.noRecentCalls')}</td>
+                          <td colSpan={7} className="px-4 py-8 text-center text-secondary-text">{t('usage.noRecentCalls')}</td>
                         </tr>
                       )}
                     </tbody>

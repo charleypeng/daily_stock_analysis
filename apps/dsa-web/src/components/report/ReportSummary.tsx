@@ -83,7 +83,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
       />
 
       {/* 资讯区 */}
-      <ReportNews recordId={recordId} limit={8} language={reportLanguage} />
+      <ReportNews recordId={recordId} limit={8} language={reportLanguage} citations={details?.newsCitations} />
 
       <ReportDiagnostics
         recordId={recordId}

@@ -247,6 +247,32 @@ describe('TokenUsagePage', () => {
     expect(screen.queryByText('400')).not.toBeInTheDocument();
   });
 
+  it('keeps unknown charges separate from zero and shows the recorded route', async () => {
+    get.mockResolvedValueOnce({ data: {
+      ...dashboardResponse,
+      unpriced_calls: 1,
+      reported_cost_usd: null,
+      by_model: [
+        { ...dashboardResponse.by_model[0], reported_cost_usd: 0.000012 },
+        { ...dashboardResponse.by_model[1], reported_cost_usd: null },
+      ],
+      recent_calls: [{ ...dashboardResponse.recent_calls[0], route_model: 'research', reported_cost_usd: 0 }],
+    } });
+    renderPage();
+    expect(await screen.findByText('1 次调用未计价')).toBeInTheDocument();
+    expect(screen.getByText('已报费用 · USD').parentElement).toHaveTextContent('—');
+    expect(screen.getByText('$0.000012')).toBeInTheDocument();
+    const recent = screen.getByRole('table', { name: '最近调用' });
+    expect(recent).toHaveTextContent('$0.00');
+    expect(recent).toHaveTextContent('路由模型 research');
+  });
+
+  it('shows a complete explicitly priced total without rounding it to zero', async () => {
+    get.mockResolvedValueOnce({ data: { ...dashboardResponse, unpriced_calls: 0, reported_cost_usd: 0.000001 } });
+    renderPage();
+    expect(await screen.findByText('$0.000001')).toBeInTheDocument();
+  });
+
   it('reloads dashboard when period changes', async () => {
     renderPage();
 

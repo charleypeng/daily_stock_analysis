@@ -3,6 +3,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { historyApi } from '../../../api/history';
 import { ReportNews } from '../ReportNews';
 
+const citation = {
+  evidenceId: 'news:sample',
+  canonicalId: 'sh600519',
+  title: '600519 合成公告',
+  url: 'https://www.sse.com.cn/news/1',
+  source: 'www.sse.com.cn',
+  publishedAt: '2026-12-24T10:30:00+08:00',
+  retrievedAt: '2026-12-24T03:12:18.131000+00:00',
+  pageVerified: true,
+};
+
 vi.mock('../../../api/history', () => ({
   historyApi: {
     getNews: vi.fn(),
@@ -12,6 +23,46 @@ vi.mock('../../../api/history', () => ({
 describe('ReportNews', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('keeps analysis citations separate from refreshed related news and removes duplicate links', async () => {
+    vi.mocked(historyApi.getNews)
+      .mockResolvedValueOnce({
+        total: 1,
+        items: [{ title: '重复链接', url: citation.url + '#fragment', snippet: 'duplicate' }],
+      })
+      .mockResolvedValueOnce({
+        total: 1,
+        items: [{ title: '补充资讯', url: 'https://example.org/extra', snippet: 'newer' }],
+      });
+    render(<ReportNews recordId={1} citations={[citation]} />);
+    expect(await screen.findByText('暂无其他相关资讯')).toBeVisible();
+    expect(screen.queryByText('重复链接')).toBeNull();
+    const source = screen.getByRole('link', { name: citation.title });
+    expect(source).toHaveAttribute('href', citation.url);
+    expect(source).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getByText('www.sse.com.cn')).toBeVisible();
+    expect(screen.getByText('发布 2026-12-24 02:30 UTC')).toBeVisible();
+    expect(screen.getByText('已核对网页')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    expect(await screen.findByText('补充资讯')).toBeVisible();
+    expect(source).toBeVisible();
+  });
+
+  it('shows retrieval time for undated search hits without a history id and rejects unsafe links', () => {
+    const undated = { ...citation, publishedAt: null, pageVerified: false };
+    const { rerender } = render(
+      <ReportNews language="en" citations={[undated, { ...citation, title: 'Unsafe', url: 'javascript:alert(1)' }]} />,
+    );
+    expect(screen.getByText('Retrieved 2026-12-24 03:12 UTC')).toBeVisible();
+    expect(screen.getByText('Search result only')).toBeVisible();
+    expect(screen.queryByText('Unsafe')).toBeNull();
+    expect(historyApi.getNews).not.toHaveBeenCalled();
+    rerender(<ReportNews language="ko" citations={[{ ...citation, publishedAt: '2026-12-24' }]} />);
+    expect(screen.getByText('게시 2026-12-24')).toBeVisible();
+    expect(screen.getByText('웹페이지 확인')).toBeVisible();
+    rerender(<ReportNews language="ko" />);
+    expect(screen.queryByText(citation.title)).toBeNull();
   });
 
   it('renders news items and refreshes with preserved subpanel styling', async () => {
