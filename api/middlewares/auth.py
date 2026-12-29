@@ -10,11 +10,19 @@ from typing import Callable
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyCookie
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from src.auth import COOKIE_NAME, is_auth_enabled, verify_session
 
 logger = logging.getLogger(__name__)
+
+# OpenAPI declaration only. Enforcement remains in AuthMiddleware.
+admin_session_cookie = APIKeyCookie(
+    name=COOKIE_NAME,
+    scheme_name="AdminSessionCookie",
+    auto_error=False,
+)
 
 EXEMPT_PATHS = frozenset({
     "/api/v1/auth/login",

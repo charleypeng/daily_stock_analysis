@@ -25,6 +25,7 @@ from api.v1.endpoints import (
     history,
     intelligence,
     portfolio,
+    quant,
     stocks,
     system_config,
     usage,
@@ -99,6 +100,8 @@ router.include_router(
     prefix="/decision-signals",
     tags=["DecisionSignals"]
 )
+
+router.include_router(quant.router, prefix="/quant", tags=["Quant"])
 
 router.include_router(
     screening.router,

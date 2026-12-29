@@ -1,11 +1,12 @@
 import type React from 'react';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, ExternalLink, Minus, X } from 'lucide-react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChartCandlestick, Check, ChevronDown, ChevronUp, ExternalLink, History, Minus, X } from 'lucide-react';
 import { backtestApi } from '../api/backtest';
 import type { ParsedApiError } from '../api/error';
 import { getParsedApiError } from '../api/error';
 import { ApiErrorAlert, Card, Badge, EmptyState, Pagination, StatusDot, Tooltip } from '../components/common';
 import { BacktestQuantInsights } from '../components/backtest/BacktestQuantInsights';
+import { QUANT_TEXT } from '../locales/quantLab';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { formatUiText, type UiLanguage } from '../i18n/uiText';
 import { BACKTEST_QUANT_TEXT } from '../locales/backtestQuantText';
@@ -293,7 +294,7 @@ function fmtSignedPct(value?: number | null): string {
   return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
 }
 
-const BacktestPage: React.FC = () => {
+const ReportBacktest: React.FC = () => {
   const { language, t } = useUiLanguage();
   const text = BACKTEST_TEXT[language];
   const qt = BACKTEST_QUANT_TEXT[language];
@@ -1108,4 +1109,29 @@ const BacktestPage: React.FC = () => {
   );
 };
 
-export default BacktestPage;
+const QuantLab = lazy(() => import('../components/backtest/quant/QuantLab'));
+
+export default function BacktestPage() {
+  const { language } = useUiLanguage();
+  const text = QUANT_TEXT[language];
+  const [lab, setLab] = useState(false);
+
+  return (
+    <div className="min-w-0">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border px-2">
+        <div className="flex items-center gap-4">
+          {([false, true] as const).map(active => {
+            const Icon = active ? ChartCandlestick : History;
+            return <button key={String(active)} type="button" aria-pressed={lab === active} onClick={() => setLab(active)}
+              className="flex h-11 cursor-pointer items-center gap-2 border-b-2 border-transparent px-1 text-sm font-medium text-secondary-text transition-colors hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary">
+              <Icon size={16} />{active ? text.lab : text.reports}
+            </button>;
+          })}
+        </div>
+        {lab && <span className="hidden text-xs font-medium text-secondary-text sm:inline">{text.paper}</span>}
+      </div>
+      <div hidden={lab}><ReportBacktest /></div>
+      {lab && <Suspense fallback={<p role="status" className="p-4 text-sm text-secondary-text">{text.running}</p>}><QuantLab /></Suspense>}
+    </div>
+  );
+}

@@ -7,8 +7,8 @@ import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Security
-from fastapi.security import APIKeyCookie
 
+from api.middlewares.auth import admin_session_cookie
 from api.v1.schemas.common import ErrorResponse
 from api.v1.schemas.decision_signals import (
     DecisionSignalCreateRequest,
@@ -27,7 +27,6 @@ from api.v1.schemas.decision_signals import (
     DecisionSignalReviewMemory,
     DecisionSignalStatusUpdateRequest,
 )
-from src.auth import COOKIE_NAME
 from src.services.decision_signal_service import (
     DecisionSignalNotFoundError,
     DecisionSignalService,
@@ -45,11 +44,6 @@ from src.services.decision_signal_reassess_service import (
 
 logger = logging.getLogger(__name__)
 
-admin_session_cookie = APIKeyCookie(
-    name=COOKIE_NAME,
-    scheme_name="AdminSessionCookie",
-    auto_error=False,
-)
 router = APIRouter(dependencies=[Security(admin_session_cookie)])
 
 AUTH_RESPONSE = {
