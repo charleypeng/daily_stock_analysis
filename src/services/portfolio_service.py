@@ -1112,6 +1112,14 @@ class PortfolioService:
 
         return fifo_lots, avg_state
 
+    def replay_trade_review(self, account, as_of: date) -> Tuple[List[Dict[str, Any]], Dict[int, Tuple[float, float]]]:
+        """Read FIFO positions and sale costs/P&L in trade currency without refreshing prices or caches."""
+        sales: Dict[int, Tuple[float, float]] = {}
+        snapshot = self._replay_account(
+            account=account, as_of_date=as_of, cost_method="fifo", include_realtime=False, sales=sales,
+        )
+        return snapshot["positions_cache"], sales
+
     def _replay_account(
         self,
         *,
@@ -1119,6 +1127,7 @@ class PortfolioService:
         as_of_date: date,
         cost_method: str,
         include_realtime: bool,
+        sales: Optional[Dict[int, Tuple[float, float]]] = None,
     ) -> Dict[str, Any]:
         trades = self.repo.list_trades(account.id, as_of=as_of_date)
         cash_ledger = self.repo.list_cash_ledger(account.id, as_of=as_of_date)
@@ -1212,6 +1221,8 @@ class PortfolioService:
                             event_date,
                         )
                     realized_local = proceeds_net - cost_basis
+                    if sales is not None:
+                        sales[event.id] = (round(cost_basis, 6), round(realized_local, 6))
                     realized_base, stale_realized, _ = self._convert_amount(
                         amount=realized_local,
                         from_currency=key[2],

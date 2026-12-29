@@ -97,6 +97,7 @@ from src.services.report_builder_service import (
 from src.services.run_diagnostics import build_run_diagnostic_summary
 from src.services.run_flow import build_task_run_flow_snapshot
 from src.services.empty_news import empty_news_disclosure_from_stored
+from src.services.news_citations import stored_news_citations
 from src.utils.data_processing import (
     normalize_model_used,
     parse_json_field,
@@ -1368,10 +1369,12 @@ def get_analysis_status(task_id: str) -> TaskStatus:
                 raw_result,
                 context_snapshot,
             )
+            citations = stored_news_citations(raw_result, record.code)
             details = None
             if has_baseline_details:
                 details = ReportDetails(
                     news_content=getattr(record, "news_content", None),
+                    news_citations=citations or None,
                     empty_news_disclosure=news_disclosure,
                     raw_result=sanitize_candlestick_payload(raw_result),
                     context_snapshot=sanitize_candlestick_payload(api_context_snapshot),
@@ -1385,12 +1388,13 @@ def get_analysis_status(task_id: str) -> TaskStatus:
                     strategy_consensus=strategy_consensus,
                     candlestick_patterns=candlestick_patterns or None,
                 )
-            elif strategy_consensus is not None or candlestick_patterns:
+            elif strategy_consensus is not None or candlestick_patterns or citations:
                 # Summary-only details (review B1): the baseline status response
                 # returned details=None here, so compact projections must not
                 # widen the payload with raw_result / context_snapshot.
                 details = ReportDetails(
                     strategy_consensus=strategy_consensus,
+                    news_citations=citations or None,
                     candlestick_patterns=candlestick_patterns or None,
                 )
 

@@ -18,10 +18,10 @@ import threading
 import time
 import unicodedata
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Iterable, List, Dict, Any, Optional, Tuple
 from itertools import cycle
 from urllib.parse import parse_qsl, unquote, urlparse
 import requests
@@ -47,6 +47,7 @@ from src.data.stock_mapping import (
 )
 from src.agent.news_evidence import get_current_news_evidence
 from src.services.run_diagnostics import provider_failure_reason, record_provider_run, record_provider_run_started
+from src.services.news_citations import PUBLICATION_FIELDS, NewsCitation, citation_id, news_timestamp, public_news_url
 
 logger = logging.getLogger(__name__)
 
@@ -261,7 +262,14 @@ class SearchResult:
         return f"【{self.source}】{self.title}{date_str}\n{self.snippet}{relevance_str}"
 
 
-@dataclass 
+@dataclass
+class CitedSearchResult(SearchResult):
+    """A filtered search result with an immutable, report-safe attribution."""
+
+    citation: NewsCitation = field(kw_only=True)
+
+
+@dataclass
 class SearchResponse:
     """搜索响应"""
     query: str
@@ -2551,7 +2559,7 @@ class SearchService:
                 logger.info("Enabled SearXNG public instance auto-discovery mode")
 
         if not self._providers:
-            logger.warning("No search capability configured; news search will be unavailable")
+            logger.warning("No built-in news search provider configured")
 
         # In-memory search result cache: {cache_key: (timestamp, SearchResponse)}
         self._cache: Dict[str, Tuple[float, 'SearchResponse']] = {}
@@ -4260,6 +4268,70 @@ class SearchService:
         finally:
             if cache_owner and cache_event is not None:
                 self._release_cache_fill(cache_key, cache_event)
+
+    def _magpie_publication(
+        self, dates: List[str], now: datetime, as_of: Optional[datetime],
+    ) -> Optional[str]:
+        """Check every supplied date. A page may add precision, never conceal a stale hit."""
+        cutoff = min(as_of.astimezone(timezone.utc), now) if as_of else now
+        earliest = cutoff.date() - timedelta(days=self._effective_news_window_days() - 1)
+        if not dates and cutoff.date() < now.date():
+            raise ValueError("Undated historical evidence")
+        for value in dates:
+            timestamp = news_timestamp(value)
+            if timestamp > cutoff or timestamp.date() < earliest:
+                raise ValueError("News outside analysis window")
+        return max(dates, key=len, default=None)
+
+    def magpie_stock_news(
+        self, identity: Any, rows: Iterable[dict], *, as_of: Optional[datetime] = None,
+    ) -> Optional[SearchResponse]:
+        """Filter before any page read. Use the run's cutoff, never a provider's clock."""
+        now = datetime.now(timezone.utc)
+        selected = {}
+        for item in rows:
+            title = item.get("title")
+            url = public_news_url(item.get("url"))
+            if not url or not isinstance(title, str) or len(title) > 240 or re.search(r"[\x00-\x1f\x7f]", title):
+                continue
+            source = urlparse(url).hostname
+            try:
+                dates = [item[k] for k in PUBLICATION_FIELDS if item.get(k) is not None]
+                published = self._magpie_publication(dates, now, as_of)
+                citation = NewsCitation(
+                    canonical_id=identity.canonical_id, evidence_id=citation_id(identity.canonical_id, url),
+                    title=" ".join(title.split()), url=url, source=source, published_at=published,
+                    retrieved_at=now.isoformat(), page_verified=False,
+                )
+            except (ValueError, OverflowError):
+                continue
+            if url not in selected or (published and not selected[url].published_date):
+                selected[url] = CitedSearchResult(
+                    title=citation.title, snippet="", url=url, source=source,
+                    published_date=published, retrieved_at=citation.retrieved_at, citation=citation,
+                )
+        if not selected:
+            return None
+        response = SearchResponse(
+            query=f"{identity.canonical_id} stock news", results=list(selected.values()), provider="Magpie",
+        )
+        return self._deduplicate_news_response(response, max_results=5)
+
+    def confirm_magpie_news(
+        self, candidate: CitedSearchResult, dates: List[str], *, as_of: Optional[datetime] = None,
+    ) -> Optional[CitedSearchResult]:
+        """Keep the admitted search title and URL. The page can only corroborate them."""
+        now = datetime.now(timezone.utc)
+        try:
+            if candidate.published_date:
+                dates = [*dates, candidate.published_date]
+            published = self._magpie_publication(dates, now, as_of)
+        except (ValueError, OverflowError):
+            return None
+        citation = candidate.citation.model_copy(update={
+            "published_at": published, "retrieved_at": now.isoformat(), "page_verified": True,
+        })
+        return replace(candidate, citation=citation, published_date=published, retrieved_at=citation.retrieved_at)
 
     def search_stock_news(
         self,

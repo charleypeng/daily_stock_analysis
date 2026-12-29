@@ -1143,6 +1143,28 @@ Multi-Agent 结果进入 `StockAnalysisPipeline` 后，会继续完成结构与�
 
 模型返回的顶层或嵌套同名 explanation 会在共享 Agent dashboard 解析边界被删除，最终字段只由 Pipeline 构造。非法 Agent signal 沿用既有策略意见有效性规则从 runtime facts 和公开分歧统计中排除，不会静默转换成 `hold`。若自由文本无法唯一解析成八态 action，共享 resolver 保持 fail-closed：报告与历史记录保留 `action=None`，不生成 explanation，也不创建 DecisionSignal；Pipeline 不使用 `decision_type` 私自补值。字段在存在 canonical action 时随 dashboard 一起持久化，并在 DecisionSignal 提取前完成。旧报告、single Agent/非 Agent 路径和没有 `runtime_facts` 的兼容调用不要求包含该字段；本阶段不增加 Web/Desktop 专属展示、完整 trace 或 P2-P4 的权重与审计能力。
 
+##### 多角色模型、工具和记忆
+
+`AGENT_ARCH=multi` 时可在服务端设置 `AGENT_ROLE_POLICY`，默认留空。配置示例中的模型必须已在本机 Agent 主路由或备用路由中，如使用其他路由请替换示例值。
+
+```dotenv
+AGENT_ROLE_POLICY={"max_calls":8,"technical":{"tools":["analyze_trend","get_daily_history"]},"intel":{"model":"openai/group/id"},"risk":{"tools":[]},"decision":{"memory":false}}
+```
+
+- `max_calls` 必填，范围 2–100。并行角色、可选策略专家与最终决策共用本次研究的模型轮数，给技术和最终决策各保留一次。`AGENT_MAX_STEPS`、各阶段超时和总超时仍生效。网络重试、同路由凭据轮换和网关内部重试需另行限制。单角色与独立深研沿用各自的预算。
+- 可配置 `technical`、`intel`、`risk`、`decision`。指定 `model` 后仅使用这条获准路由。省略则使用已有 Agent 路由策略。`tools` 只能缩小角色已有权限，空列表关闭该角色工具。非法角色、模型、命令或额外工具会被拒绝。
+- 启用角色策略或单人 Magpie 记忆时，技术角色只接收预取的量价和技术数据，情报角色只接收新闻和基本面。风险与决策默认可直接使用已过滤的记忆，显式 `memory=false` 可关闭该角色的直接读取。下游仍会收到前序角色的意见。本设置不删除用户在当前问题中主动提供的内容。启用策略后，辅助角色缺失会在报告风险提示中列明。
+- 启用角色策略时，情报意见须有有效信号、置信度和理由，风险意见须通过完整性检查。空白、解析失败或字段缺失的辅助意见会标为缺失，不参与投票，也不会把无效风险提示传给后续角色。
+- 清空 `AGENT_ROLE_POLICY` 并重启可恢复原有路由和预算。Magpie 私人记忆的角色限制单独保留。验证可运行 `python -m pytest -q tests/test_magpie_gateway.py -k role`。
+
+##### 追溯研究方法版本
+
+以 [momentum_quality](../strategies/momentum_quality.yaml) 为例。在现有 YAML 或 `SKILL.md` 中同时声明 `method_version`（三段数字）、`markets`（适用市场说明）和非空 `required_tools`。市场说明供人选择，系统不会据此自动选股或激活策略。导入前由维护者逐项审核来源、研究指令、工具和适用范围，确认后再放入 `AGENT_SKILL_DIR` 并重启。目录本身就是信任边界。
+
+选中带版本的方法后，仅保留所选策略声明的工具并集与[八项只读工具](../strategies/README.md)的交集，另受角色权限限制。带版本的文件拒绝命令、插件、钩子、未知字段、重复键和类型错误。`core_rules` 仅接受 1 至 7 的整数列表。`SKILL.md` 的指令只写在正文。SHA-256 按文件原始字节计算，更换换行符也会改变摘要。未标版本的旧策略可继续单独使用。
+
+通过 `GET /api/v1/agent/skills` 的 `revision` 查看当前版本。历史详情 `details.raw_result.skill_versions` 保留当时使用的方法名、版本、来源、适用市场与文件摘要。用审核过的旧文件替换并重启即可回退，已保存的报告保持原样。
+
 ##### AGENT_DEBATE_ENABLED
 
 `AGENT_DEBATE_ENABLED` 默认 `false`，设为 `true` 后仅在 `AGENT_ARCH=multi` 时生效。前序策略意见出现多空分歧，或买入/强烈买入意见置信度达到 0.75 时，决策 Agent 会收到带来源引用的多空证据对照。风控意见单独列出。触发后，`quick` 和 `standard` 会在决策前运行风险 Agent，`full` 和 `specialist` 使用已有风险阶段。启用此设置后，`specialist` 在策略评估之后运行风险阶段，以纳入策略意见。运行结果记录触发原因和风控完成状态。必审结果必须明确给出 `veto_buy` 和 `signal_adjustment`。审查失败、结果不完整或因运行预算跳过时会暂缓买入，报告中的持仓建议和盘中观察条件也会相应更新。审查完成后的风控否决由 `AGENT_RISK_OVERRIDE` 控制，同时适用于报告、问股回复和会话历史。
@@ -1583,9 +1605,11 @@ PUSHOVER_API_TOKEN=your_api_token
 
 ### 深度研究的阶段预算与超时诊断
 
-`/research` 和 `/api/v1/agent/research` 使用 `AGENT_DEEP_RESEARCH_TIMEOUT` 作为整体研究预算。规划阶段的单次模型调用上限仍为 15 秒，报告合成上限为 120 秒；两者都会被剩余整体预算进一步限制。提高整体预算不等于每个阶段都能使用全部剩余时间，SDK 的网络重试也不代表严格的墙钟终止保证。
+`/research` 和 `POST /api/v1/agent/research` 共用以下限制。
 
-阶段或 provider 超时会保留阶段、实际累计耗时、整体预算和原始原因，不再将阶段失败误报为整体预算已耗尽。`ResearchResult.timed_out` 继续表示阶段/provider 或整体 deadline 超时，调用方应结合 `error` 判断；HTTP 研究响应结构不变，失败时保留已知的 `token_usage`，该值不包含失败调用未返回的用量。超时仍返回 `success=false`，不会将失败材料冒充完整报告。
+- `AGENT_DEEP_RESEARCH_TIMEOUT` 默认为 180 秒，最小 30 秒。规划单次最多 15 秒，合成最多 120 秒，同时受剩余总时间限制。阶段超时与整体超时均返回 `success=false`，可从 `error` 区分发生阶段和原因。API 任务取消或服务端收到客户端断开事件后，停止后续步骤。已收到的回执仍入账。在途请求可能稍后才结束，未收到回执的费用需与网关核对。
+- `AGENT_DEEP_RESEARCH_BUDGET` 默认为 30000，最小 5000。规划、子问题的每轮模型调用和合成都计入已知用量。账本确认的重复回执只计一次。缺少总数且只上报输入或输出 Token 时，按已知一侧计入下限。规划 JSON 无法解析时保留用量，改用原问题。达到阈值或模型路由全部失败后，不再启动下一轮模型或工具。单次在途调用可能超过剩余额度，硬性费用上限需在网关设置。
+- HTTP 响应保留 `token_usage`，新增可选 `trace_id`。可用 `GET /api/v1/usage/dashboard?trace_id=<返回值>` 核对各轮调用和费用。仅用有有效结果的子问题合成报告，并在成功响应的 `sources` 中列出这些子问题。无有效材料、合成内容为空或被截断时返回失败。故障日志保留错误类型和可用的 HTTP 状态码，省略模型回显的请求和回答。
 
 ### 港股支持
 
@@ -1644,7 +1668,7 @@ LITELLM_FALLBACK_MODELS=anthropic/claude-sonnet-5-5,openai/gpt-6.1-terra
 
 **视觉模型（图片提取股票代码）**：详见 [LLM 配置指南 - 看图模型（Vision）配置](LLM_CONFIG_GUIDE.md#4-看图模型vision配置)。
 
-从图片提取股票代码（如 `/api/v1/stocks/extract-from-image`）使用统一视觉模型接入，底层采用 LiteLLM Vision 与 OpenAI `image_url` 格式，支持 Gemini、Claude、OpenAI、DeepSeek 等 Vision-capable 模型。返回 `items`（code、name、confidence）及兼容的 `codes` 数组。
+从图片提取股票代码（`/api/v1/stocks/extract-from-image`）使用统一模型渠道并传入 `image_url`。请先裁掉账户、余额和持仓等私人信息。使用 Magpie 时需给 `VISION_MODEL` 选择支持图片的路由，先用合成图片验证权限和费用。接口只返回候选 `items`（code、name、confidence）及兼容的 `codes` 数组，默认隐藏模型原文。服务日志记录数量和错误类型。高置信度项默认勾选，核对后点击「合并到自选股」才写入。无法识别时可粘贴代码并手动勾选。
 
 > 兼容性说明：`/api/v1/stocks/extract-from-image` 响应在原 `codes` 基础上新增 `items` 字段。若下游客户端使用严格 JSON Schema 且不接受未知字段，请同步更新 schema。
 
@@ -1700,7 +1724,40 @@ python main.py --debug
 
 ### 历史分析参考
 
-个股分析链路（标准生成、`AGENT_ARCH=single` 的 `AgentExecutor` 与 `AGENT_ARCH=multi` 的 Agent 路径）在生成报告前会读取该股票近 30 天内最近 3 条已保存的分析历史，仅把结构化字段（日期、评分、白名单枚举动作、买入参考价、止损位、目标位）作为「历史分析参考」注入提示词，并排除本轮 `query_id`。旧 LLM 自由文本不会进入提示词；历史查询复用历史列表的代码别名规则（含指数新旧代码、A 股交易所前后缀与港股裸码/显式代码），并保留 ETF 的原始价位精度；索引注册表不可用时显式代码只匹配原始存储拼写。历史仅作连续性参考、不构成买卖依据；提示词不要求且在报告正文中禁止模型描述与历史建议的变化，避免与后续风控改写建议产生冲突。`AGENT_ARCH=multi` 下若开启 `AGENT_MEMORY_ENABLED`，`BaseAgent` 仍会消费 `AgentMemory` 的决策信号复盘；此时不再重复注入旧的同股历史列表，避免与结构化历史参考重复。策略问股/自由对话路径本次不接入该段落。无历史记录或读取失败时该段落自动省略，不新增配置项、不改数据库结构。
+个股分析链路（标准生成、`AGENT_ARCH=single` 的 `AgentExecutor` 与 `AGENT_ARCH=multi` 的 Agent 路径）在生成报告前会读取该股票近 30 天内最近 3 条已保存的分析历史，仅把结构化字段（日期、评分、白名单枚举动作、买入参考价、止损位、目标位）作为「历史分析参考」注入提示词，并排除本轮 `query_id`。旧 LLM 自由文本不会进入提示词；历史查询复用历史列表的代码别名规则（含指数新旧代码、A 股交易所前后缀与港股裸码/显式代码），并保留 ETF 的原始价位精度；索引注册表不可用时显式代码只匹配原始存储拼写。历史仅作连续性参考、不构成买卖依据；提示词不要求且在报告正文中禁止模型描述与历史建议的变化，避免与后续风控改写建议产生冲突。`AGENT_ARCH=multi` 下若开启 `AGENT_MEMORY_ENABLED`，`BaseAgent` 仍会消费 `AgentMemory` 的决策信号复盘；此时不再重复注入旧的同股历史列表，避免与结构化历史参考重复。策略问股/自由对话路径本次不接入该段落。无历史记录或读取失败时该段落自动省略。
+
+历史参考的 30 天窗口以本次分析时点为准，先排除晚到报告与当前查询，再取最近 3 条。多角色的备用历史、信号复盘、反馈和回测汇总沿用这一截止时间。旧表只保存最新版本时，截止点之后修订的汇总会被跳过。原有分析历史仍由实例共享。
+
+### 单人实例的 Magpie 研究记忆
+
+仅在个人独占的服务上启用。将服务端 `MAGPIE_MEMORY_PROJECT` 设为 `memory_context` 已识别的项目键（如 `github.com/owner/repo`），重启服务。留空时完全关闭，原有模型渠道、新闻搜索或 `AGENT_MEMORY_ENABLED` 都不会单独开启同步。管理员密码只能控制实例访问，同项目中能访问记忆的其他助手也能读到这些记录。
+
+- 本机已安装并运行官方 Magpie 时，用 `MAGPIE_MEMORY_TRANSPORT=stdio`。服务端会通过固定命令 `magpie mcp memory` 交换数据。进程参数不包含持仓内容，调用沿用该系统用户的 Magpie 身份。
+- Docker 或独立后端默认用 `MAGPIE_MEMORY_TRANSPORT=http`。配置 `MAGPIE_MCP_URL` 与 `MAGPIE_MCP_API_KEY`，使用有 [Memory 权限](https://usemagpie.ai/docs/remote#memory-from-other-computers) 的专用凭据。只用记忆时 URL 以 `/mcp/magpie/memory` 结尾。需要新闻时可填同一服务的 `/mcp/magpie/web-search`，记忆只访问同源的 Memory 端点。远程使用 HTTPS，容器中的回环指向容器自身。两种方式不会在失败时互相切换。桌面端由其后端读取配置，默认工作流不转发这些变量。
+- 报告和完成的回测先在本地提交，再同步到该项目。内容包括个股摘要、评分和动作、合规来源链接、大盘复盘摘要及回测表现。只有明确设置 `MAGPIE_MEMORY_PORTFOLIO=true` 才同步活跃组合的持仓数量、FIFO 平均成本与总成本、买卖方向、成交量价、税费、净现金流和卖出的 FIFO 成本与已实现盈亏（按交易币种）。补录交易和拆分会修订近期受影响且仍保留的卖出复盘。组合用短标识区分，排除账户名、交易备注、聊天、完整快照和密钥。摘要属于会发给 Magpie 的自由文本，请确认报告适合共享。
+- 后续个股分析和 Web 问股按市场与标的检索。普通和流式问股仅在服务端确认单一标的后读取，跳过比较和待澄清的问题。会话名、前端提供的记忆、时间和组合编号都不能指定召回范围。同股涉及多个组合时，普通分析和 Agent 分析都会跳过组合记忆。自动加载的最大持仓只用于原有持仓分析，不决定记忆范围。需要指定组合时，请从对应持仓发起分析。只采用本地来源仍存在、时间及内容可核对的结构化参考。模型只获得历史动作、评分、回测收益、持仓状态和近期买卖方向，不从记忆注入成本、数量、已实现盈亏或远端原文。查询失败时仍保留原有历史参考。服务不向模型开放记忆写入工具。
+
+回测按报告 ID、观察窗口和引擎版本区分。批量重算只替换本批次对应的结果。日常同步只发送本次保存的已完成回测，其他窗口或版本已归档的记忆不会随之恢复。重新计算同一条回测可能再次同步该条记忆。
+
+**核对和恢复**　在相同的服务端环境、数据库路径与时区运行 `python -m src.services.magpie_memory`，只读核对近 30 天的报告、已完成回测、交易及当前持仓。即使已初始化的数据库没有可同步记录，命令也会检查 Magpie 项目和读取权限。跨天后，近 30 天内仅日期不同的持仓或清仓快照仍计为一致，保留原始快照日期。加 `--sync` 会补齐缺失项并更新同来源的差异，包括可能已在 Magpie 归档、但本地仍存在的来源。仅在确认范围后执行。两种操作都不会请求模型或刷新行情。使用独立配置文件时须显式指定 `ENV_FILE`。每次常规同步最多等待 8 秒的网络操作。超时或 403 只记录错误类型，先检查权限，再核对缺项，无需重复提交交易。
+
+清空 `MAGPIE_MEMORY_PROJECT`、关闭 `MAGPIE_MEMORY_PORTFOLIO` 并重启即可停用。删除本地来源会阻止相关内容再次用于分析。停用、删除、过期不会自动删除已发送的副本。需要撤回时，在对应 Magpie 项目中按 `dsa-research-v1` 查找，核对来源后逐条归档。此功能不新增用户表或授权表。详见[实现和验证](../.docs/magpie-integration.md#mp-04-单人研究记忆与时点回放)。
+
+### 从历史报告导出私有快照
+
+在有权读取数据库的主机上使用与原服务一致的 `DATABASE_PATH` 和时区。将下例中的 `42` 替换为历史报告编号。以下三条命令独立使用。
+
+```bash
+python -m src.services.magpie_artifact 42
+python -m src.services.magpie_artifact 42 --output review.html
+python -m src.services.magpie_artifact 42 --magpie
+```
+
+第一条只读检查，输出报告编号、快照版本和证据数。第二条新建本地文件，已存在时拒绝覆盖。第三条使用同一系统用户的官方 `magpie mcp artifacts` 创建一份新的私有页面，不需要记忆权限。每次显式执行都会新建页面，不请求模型，不共享、不更新已有页面。回执不明确时先在本机 Magpie 核对，再决定是否重试。未安装官方 CLI 的容器可只用前两条命令。
+
+发送前会核对工具声明，要求 `destructiveHint` 与 `openWorldHint` 均明确为 `false`，拒绝带默认参数或无法核验的权限声明。只有明确表示本机私有、版本为 1 且回环地址 `/a/<id>/` 与页面 ID 一致的单一回执才算成功。回执丢失时页面可能已经创建，程序不会自动重试或打开链接。
+
+个股快照保留原报告时点、标的、结构化信号、评分、已记录的参考点位、证据编号、来源域名和方法版本。新闻时间统一按报告时点的 UTC 偏移显示，页面保留原始时间戳。只有日期的来源按原日期展示。大盘复盘仅展示已存的区域基准和涨跌家数。版本是上述内容与原报告编号的摘要。页面使用内置模板，禁用脚本和外部资源，无正文、账户、交易、持仓或成本。个人记忆的发送范围独立配置。原报告、推送和定时任务不变。停用时无需改配置，删除导出的文件或在 Magpie 中移除对应页面即可。
 
 ### 建议动作 Taxonomy（#1390 P0）
 
@@ -1939,7 +1996,11 @@ FastAPI 提供 RESTful API 服务，支持配置管理和触发分析。
 > 说明：`GET /api/v1/history/{record_id}/diagnostics` 支持历史记录主键 ID 或 `query_id`，返回 `normal/degraded/failed/unknown` 摘要、关键链路组件和可复制的脱敏 `copy_text`；旧报告缺少诊断快照时返回 `unknown`，不影响报告读取。
 > 说明：`GET /api/v1/history` 的列表摘要可按 `stock_code` 分页查询同一股票历史，并返回趋势判断、分析摘要、模型名与分析时价格/涨跌幅等可选字段；旧记录缺少快照字段时返回空值。`created_at` 与 `/api/v1/history/stocks` 的 `last_analysis_time` 使用带服务器时区偏移的 ISO 8601 时间戳；日期筛选仍按服务器本地日期解释。Web 报告页的“历史趋势”抽屉复用该接口加载同股历史。
 > Web 首页和历史趋势的近 30 天、近 90 天筛选，均从上海当天的日期向前推算日历天数。
-> 说明：`GET /api/v1/usage/dashboard` 复用 `llm_usage` 审计表，不新增配置项或数据库迁移。接口仅返回已落库的调用次数、Prompt/Completion/Total Token 聚合、模型维度用量和最近调用记录，不推导模型上下文窗口或 provider 元数据。
+> `GET /api/v1/usage/dashboard` 和 `GET /api/v1/usage/summary` 可选传 `trace_id`（32 位小写十六进制）按分析任务筛选，日期按北京时间。最近记录的 `route_model` 为请求路由。`gateway_model` 与 `gateway_route_id` 仅取自网关实际返回且通过校验的响应头，缺失时为空。`model` 优先采用网关回报的成员模型。`reported_cost_usd` 只接受上游明确上报的美元金额，未报价次数见 `unpriced_calls`。仅有有效网关模型或路由响应头、没有用量明细的调用也计入未报价次数。空结果或有缺价的分组总费用为 `null`。同任务、标的、调用类型和路由的同一请求回执只统计一次，缺少可用回执时不按内容去重。上游未返回用量的失败尝试仍需从诊断记录和网关账单核对。
+>
+> 上游只回报费用时也会记账，包括明确的零美元。Chat Completions 流中分批返回的费用和 Token 数会合并到同一次调用，重复的累计数不相加。计数无效时保留有效费用，不因此重发已成功的请求。
+>
+> 升级前请备份 SQLite。首次启动会给 `llm_usage` 补充 6 个可空字段（任务、请求路由、网关模型、网关路由、回执摘要和上报费用），并建立任务索引和唯一回执索引。旧记录的新增字段保持空值。回退旧代码可保留这些字段和索引，若需恢复原始结构请停服后恢复备份。
 > 说明（Issue #1520）：列表中的模型名展示字段仅来源于历史快照中的 `model_used`，仅用于历史回溯展示，不影响运行时模型模型路由（`litellm_model`、`llm_model_list`）、Provider、Base URL 与配置迁移/清理语义。回退方式为回退本次提交，现网历史查询/抽屉/接口链路兼容性保持不变。
 > 说明：历史详情、同步分析响应和 completed 任务状态会在 `report.details.analysis_context_pack_overview` 返回低敏输入数据块 overview；其中同步分析响应依赖本次已持久化的 `analysis_history.context_snapshot`，`SAVE_CONTEXT_SNAPSHOT=false` 时新记录不保证返回 overview。`details.context_snapshot` 会剥离该顶层字段，不返回完整 `AnalysisContextPack` 或 Prompt summary。
 > 问股状态：`POST /api/v1/agent/chat`、`/chat/stream` 由服务端会话快照确定主对象，不把 `context.stock_code` 当作事实；报告 hint 只有完整 canonical／股票或指数类型一致才复用。detail、accepted 和 non-stream 响应提供 `active_stock_context`（code/name/canonical/type）、`session_state_version`、`session_generation`；消息、显式 Skill 与股票在同一接受事务提交，执行消费该快照而不回写股票。明确切股清除旧对象的附带数据；比较只扩大本轮明确 scope。金融缩写／交易所片段误作股票参数仍被真实 scope guard 拒绝，工具名称仍精确匹配。缺少对象的普通策略问题使用空股票 scope，歧义或无法确认的切股返回普通澄清。`context.report_language` 仍优先于全局 `REPORT_LANGUAGE`。已知 generation 可随请求发送，冲突在 SSE 返回 `session_state_conflict`、non-stream 返回 409；请刷新后手动重试，不自动重发。旧 API 新字段全缺时 Web 显示未确认，不从文本推测；部分字段缺失是协议错误。旧历史和非破坏升级／回滚见 [LLM 配置指南](LLM_CONFIG_GUIDE.md)。
@@ -2175,6 +2236,18 @@ worker 会把 `triggered`、`skipped`、`degraded`、`failed` 写入 `alert_trig
 
 
 ---
+
+## Agent 通过 Magpie 查询个股新闻（可选）
+
+在服务端同时设置 `MAGPIE_MCP_URL` 和 `MAGPIE_MCP_API_KEY`，重启或重新加载配置。默认关闭。使用 [Magpie 专用搜索服务](https://usemagpie.ai/docs/web-search) 的完整地址，例如 `https://gateway.example.org/mcp/magpie/web-search`。仅本机回环允许 HTTP。为搜索分配独立的最小权限凭据，禁止将凭据写入 URL。容器使用私网 HTTPS 服务名，回环地址仅指向容器自身。桌面端的地址应能从本地后端访问。默认 GitHub Actions 工作流不透传这两项。
+
+- 问股与日常 Agent 分析复用 `search_stock_news`。服务端只对已校验的股票调用 `web_search`，发送规范标的 ID 和固定关键词。工具支持时一并限定来源域名和新闻时间窗。若请求参数超出工具声明的范围，或约束无法在本地核验，服务端会跳过该工具。搜索参数不兼容时回退到内建搜索，只有网页读取参数不兼容时保留「仅搜索结果」。用户问题、持仓、会话和模型给出的名称不会转发给搜索服务。指数、无严格标的范围的查询和非 Agent 分析沿用原搜索。
+- 接受结构化结果、JSON 文本、[Magpie 编号列表](https://github.com/yetone/magpie/blob/362433e6f2ca58914825c6c36105013247470c73/internal/gateway/search_api.go#L454-L465)和 Markdown 链接。只保留标题与标的代码相符的公开 HTTPS 文档，按规范链接和同一版本的标题去重。有发布时间时按已有新闻窗口与本次分析截止时间过滤。缺少发布时间时只显示获取时间，跨日回放不采用无日期材料。
+- 仅在发现参数匹配的只读 `web_fetch` 时，取最多 3 条筛选后的链接核对原文。允许的站点限于[来源清单](../src/services/news_citations.py)中的交易所、监管机构与披露站点。DSA 只连接专用 MCP 端点，拒绝 HTTP 重定向。网页请求由 Magpie 发起，服务端负责检查中间跳转。客户端核对[返回的最终地址](https://github.com/yetone/magpie/blob/362433e6f2ca58914825c6c36105013247470c73/internal/gateway/search_fetch.go#L155-L204)，地址变化、显式跳转、页面失效、正文缺少标的代码时丢弃该条。原文、页面指令、报价字段均不传给模型或报告。仅提供搜索时标注「仅搜索结果」。
+- 同一条新闻在搜索结果、页面元数据或正文中列出多个发布时间时，逐一检查。任一时间无效、过期或晚于分析截止时点都会排除整条新闻。情报阶段中断后，决策角色仍可使用已通过筛选的标题、来源与时间，并区分发布时间和获取时间。
+- Web 报告、历史 Markdown 和完整报告保留本次分析的来源。报告 API 的可选 `details.news_citations` 包含证据 ID、规范标的、标题、链接、来源、发布时间、获取时间和网页核对状态。刷新下方补充资讯不会改写原引用。检索失败或无合格证据时回退内建搜索，仍无新闻证据时报告提示缺口。行情继续取自原数据源。
+- 出站客户端使用应用和容器已有的 HTTPX，无需下节的可选 SDK。每进程最多 4 个并发会话，每条响应最多 128 KiB。搜索和网页读取共用最长 8 秒，若配置了搜索分类超时则最多使用其一半。超时取消与会话清理各最多再用 0.5 秒。任务取消后停止。DSA stdio 不开放出站工具。
+- 通过系统配置 API 更换端点时需重新提供凭据，不能沿用掩码。清空这两项并重新加载，即可恢复原搜索。已有新闻仍沿用 DSA 的存储和清理规则。排障时查看 `Magpie search unavailable` 后的故障类型，避免记录凭据和响应正文。
 
 ## 只读 MCP Stdio 服务（可选）
 

@@ -9,9 +9,10 @@ Tools:
 
 from concurrent.futures import CancelledError
 import logging
+from typing import Callable, Optional
 
 from src.agent.news_evidence import record_news_evidence, record_news_response
-from src.agent.tools.execution import get_tool_stock_identity, is_tool_cancellation_requested
+from src.agent.tools.execution import check_tool_execution, get_tool_stock_identity, is_tool_cancellation_requested
 from src.agent.tools.registry import ToolParameter, ToolDefinition, ToolPolicy
 from src.core.stock_execution_context import is_current_stock_cancelled
 
@@ -131,20 +132,50 @@ def _persist_news_response(
         )
 
 
+def with_magpie_search(url: str, key: str, timeout: Optional[float]) -> Callable[[str, str], dict]:
+    """Keep the model-facing signature fixed. Only the executor supplies transport settings."""
+    from src.agent.magpie_mcp import MagpieError, search_stock
+
+    def search(stock_code: str, stock_name: str) -> dict:
+        identity = get_tool_stock_identity(stock_code)
+        if identity is None or identity.asset_type != "stock":
+            return _handle_search_stock_news(stock_code, stock_name)
+        try:
+            opts = {"timeout": timeout / 2} if timeout else {}
+            response = search_stock(stock_code, url=url, key=key, service=_get_search_service(), **opts)
+            failed = False
+        except MagpieError as exc:
+            logger.warning("Magpie search unavailable (%s)", exc)
+            response = None
+            failed = True
+        check_tool_execution()
+        if response is None and not _get_search_service().is_available:
+            record_news_evidence(0, failed=failed)
+            return {"success": False, "error": "News search failed" if failed else "No eligible news found"}
+        return _stock_news_result(stock_code, stock_name, response)
+
+    return search
+
+
 def _handle_search_stock_news(stock_code: str, stock_name: str) -> dict:
-    """Search latest news for a stock."""
+    return _stock_news_result(stock_code, stock_name)
+
+
+def _stock_news_result(stock_code: str, stock_name: str, response=None) -> dict:
+    """Use the same fallback, evidence and persistence path for every provider."""
     service = _get_search_service()
     query_code, query_name = _resolve_search_subject(stock_code, stock_name)
     canonical_code = _canonical_search_code(stock_code)
     asset_type = _resolve_search_asset_type(stock_code)
 
-    if not service.is_available:
+    if response is None and not service.is_available:
         return {"error": "No search engine available (no API keys configured)"}
 
     if _stock_run_cancelled():
         return {"error": "Stock analysis timed out before searching news"}
     try:
-        response = service.search_stock_news(query_code, query_name, max_results=10)
+        if response is None:
+            response = service.search_stock_news(query_code, query_name, max_results=10)
     except CancelledError:
         raise
     except Exception as exc:
@@ -198,6 +229,11 @@ def _handle_search_stock_news(stock_code: str, stock_name: str) -> dict:
                 "url": r.url,
                 "source": r.source,
                 "published_date": r.published_date,
+                **({
+                    "retrieved_at": r.retrieved_at,
+                    "evidence_id": r.citation.evidence_id,
+                    "page_verified": r.citation.page_verified,
+                } if response.provider == "Magpie" else {}),
             }
             for r in response.results
         ],

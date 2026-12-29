@@ -129,8 +129,9 @@ from your search results. Do NOT invent risks.
             logger.warning("[RiskAgent] failed to parse risk JSON")
             return None
 
-        if ctx.meta.get("risk_review_required") and not is_complete_risk_review(parsed):
-            logger.warning("[RiskAgent] mandatory risk assessment is incomplete or invalid")
+        review_required = ctx.meta.get("risk_review_required") or self._requires_structured_opinion(ctx)
+        if review_required and not is_complete_risk_review(parsed):
+            logger.warning("[RiskAgent] risk assessment is incomplete or invalid")
             return None
 
         confidence, conf_valid = coerce_confidence(

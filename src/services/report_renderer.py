@@ -327,6 +327,7 @@ def _resolve_templates_dir() -> Path:
 
 
 from src.services.empty_news import empty_news_disclosure
+from src.services.news_citations import citation_markdown
 
 
 def render(
@@ -410,6 +411,7 @@ def render(
         sorted_enriched.append({
             "result": r,
             "empty_news_disclosure": empty_news_disclosure(r, report_language),
+            "news_citations": "\n".join(citation_markdown(r, report_language)),
             "candlestick_evidence": format_candlestick_evidence(
                 getattr(r, "candlestick_patterns", None),
                 report_language,

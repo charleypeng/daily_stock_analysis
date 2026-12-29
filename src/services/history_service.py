@@ -45,6 +45,7 @@ from src.report_language import (
 )
 from src.storage import DatabaseManager
 from src.services.run_diagnostics import build_run_diagnostic_summary
+from src.services.news_citations import citation_markdown, stored_news_citations
 from src.services.empty_news import (
     empty_news_disclosure,
     empty_news_disclosure_from_stored,
@@ -1552,6 +1553,7 @@ class HistoryService:
                 sector_position=raw_result.get("sector_position", ""),
                 company_highlights=raw_result.get("company_highlights", ""),
                 news_summary=raw_result.get("news_summary", record.news_content or ""),
+                news_citations=stored_news_citations(raw_result, record.code),
                 market_sentiment=raw_result.get("market_sentiment", ""),
                 hot_topics=raw_result.get("hot_topics", ""),
                 analysis_summary=raw_result.get("analysis_summary", record.analysis_summary or ""),
@@ -1955,6 +1957,8 @@ class HistoryService:
                     f"{result.news_summary}",
                     "",
                 ])
+
+        report_lines.extend(citation_markdown(result, report_language))
 
         # ========== 底部 ==========
         report_lines.extend([

@@ -100,6 +100,7 @@ class AgentChatExecutor:
                 raise ValueError("Resolved Chat preparation requires its session owner and a non-clarification turn")
             resolved_kwargs = {
                 "scope_resolution": StockScopeResolution(resolved_turn.effective_context, resolved_turn.stock_scope),
+                "server_memory_section": resolved_turn.memory_section,
                 "db_manager": session_service.db,
                 "source_snapshot": resolved_turn.snapshot,
             }

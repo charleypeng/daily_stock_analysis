@@ -17,15 +17,20 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import re
 import time
+from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from src.agent.llm_adapter import LLMToolAdapter
-from src.agent.runner import RunLoopResult, run_agent_loop
+from src.agent.runner import RunLoopResult, is_truncated_finish_reason, record_agent_usage, run_agent_loop
 from src.agent.tools.registry import ToolRegistry
+from src.core.stock_execution_context import raise_if_stock_cancelled
+from src.llm.errors import model_failure_label
+from src.services.run_diagnostics import (
+    activate_run_diagnostic_context, build_trace_id, get_current_diagnostic_context, reset_run_diagnostic_context,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,21 +91,54 @@ class ResearchAgent:
         Returns:
             A :class:`ResearchResult` containing the report and metadata.
         """
+        # Standalone API and bot requests need the same trace for planning,
+        # each tool loop and synthesis. Never derive it from the user's query.
+        trace = getattr(get_current_diagnostic_context(), "trace_id", None)
+        token = None
+        if not isinstance(trace, str) or not re.fullmatch(r"[0-9a-f]{32}", trace):
+            trace = build_trace_id()
+            token = activate_run_diagnostic_context(trace_id=trace, scope="research")
+        try:
+            result = self._run_research(query, context, progress_callback, timeout_seconds)
+            result.trace_id = trace
+            logger.info("[ResearchAgent] trace_id=%s success=%s tokens=%d", trace, result.success, result.total_tokens)
+            return result
+        finally:
+            reset_run_diagnostic_context(token)
+
+    def _run_research(
+        self,
+        query: str,
+        context: Optional[Dict[str, Any]],
+        progress_callback: Optional[Callable[[Dict[str, Any]], None]],
+        timeout_seconds: Optional[float],
+    ) -> ResearchResult:
+        raise_if_stock_cancelled()
         started_at = time.monotonic()
         tokens_used = 0
         all_findings: List[Dict[str, Any]] = []
         questions: List[str] = [query]
 
-        # Phase 1: Decompose
-        if self._is_timed_out(started_at, timeout_seconds):
-            return self._build_timeout_result(
-                query=query,
-                questions=questions,
-                findings_count=0,
-                total_tokens=tokens_used,
-                duration_s=round(time.monotonic() - started_at, 2),
-                timeout_seconds=timeout_seconds,
+        def stopped(error: str) -> ResearchResult:
+            return ResearchResult(
+                success=False, sub_questions=questions, findings_count=len(all_findings),
+                total_tokens=tokens_used, duration_s=round(time.monotonic() - started_at, 2),
+                error=error,
             )
+
+        def timed_out(stage: Optional[str] = None, cause: Optional[str] = None) -> ResearchResult:
+            return self._build_timeout_result(
+                questions=questions, findings_count=len(all_findings), total_tokens=tokens_used,
+                duration_s=round(time.monotonic() - started_at, 2), timeout_seconds=timeout_seconds,
+                stage=stage, cause=cause,
+            )
+
+        budget_error = "Deep research token budget exhausted"
+        # Phase 1: Decompose
+        if self.token_budget <= 0:
+            return stopped(budget_error)
+        if self._is_timed_out(started_at, timeout_seconds):
+            return timed_out()
         if progress_callback:
             progress_callback({"type": "research_phase", "phase": "decompose", "message": "Decomposing research query..."})
 
@@ -113,32 +151,18 @@ class ResearchAgent:
 
         questions = sub_questions.get("questions", [query])[:self.max_sub_questions]
         if sub_questions.get("timed_out"):
-            return self._build_timeout_result(
-                query=query,
-                questions=questions,
-                findings_count=0,
-                total_tokens=tokens_used,
-                duration_s=round(time.monotonic() - started_at, 2),
-                timeout_seconds=timeout_seconds,
-                stage="decompose",
-                cause=sub_questions.get("error"),
-            )
+            return timed_out("decompose", sub_questions.get("error"))
+        if sub_questions.get("error"):
+            return stopped(sub_questions["error"])
         logger.info("[ResearchAgent] decomposed into %d sub-questions", len(questions))
 
         # Phase 2: Research each sub-question
         for i, question in enumerate(questions):
+            raise_if_stock_cancelled()
             if self._is_timed_out(started_at, timeout_seconds):
-                return self._build_timeout_result(
-                    query=query,
-                    questions=questions,
-                    findings_count=len(all_findings),
-                    total_tokens=tokens_used,
-                    duration_s=round(time.monotonic() - started_at, 2),
-                    timeout_seconds=timeout_seconds,
-                )
+                return timed_out()
             if tokens_used >= self.token_budget:
-                logger.warning("[ResearchAgent] token budget exceeded (%d/%d), stopping", tokens_used, self.token_budget)
-                break
+                return stopped(budget_error)
 
             if progress_callback:
                 progress_callback({
@@ -156,64 +180,45 @@ class ResearchAgent:
             )
             tokens_used += finding.get("tokens", 0)
             if finding.get("timed_out"):
-                return self._build_timeout_result(
-                    query=query,
-                    questions=questions,
-                    findings_count=len(all_findings),
-                    total_tokens=tokens_used,
-                    duration_s=round(time.monotonic() - started_at, 2),
-                    timeout_seconds=timeout_seconds,
-                    stage=f"sub-question {i + 1}",
-                    cause=finding.get("error"),
-                )
-            all_findings.append(finding)
+                return timed_out(f"sub-question {i + 1}", finding.get("error"))
+            # The adapter has already tried every available model. Do not
+            # start the same failed route chain once for every planned question.
+            if finding.get("error"):
+                return stopped(finding["error"])
+            if finding.get("success") and (finding.get("content") or "").strip():
+                all_findings.append(finding)
 
         # Phase 3: Synthesise
+        raise_if_stock_cancelled()
         if self._is_timed_out(started_at, timeout_seconds):
-            return self._build_timeout_result(
-                query=query,
-                questions=questions,
-                findings_count=len(all_findings),
-                total_tokens=tokens_used,
-                duration_s=round(time.monotonic() - started_at, 2),
-                timeout_seconds=timeout_seconds,
-            )
+            return timed_out()
+        if tokens_used >= self.token_budget:
+            return stopped(budget_error)
+        if not all_findings:
+            return stopped("No findings gathered.")
         if progress_callback:
             progress_callback({"type": "research_phase", "phase": "synthesize", "message": "Synthesising research report..."})
 
-        report = (
-            self._synthesise_report(
-                query,
-                all_findings,
-                context,
-                timeout_seconds=self._remaining_timeout_seconds(started_at, timeout_seconds),
-            )
-            if all_findings
-            else {"content": "No findings gathered.", "tokens": 0}
+        report = self._synthesise_report(
+            query, all_findings, context,
+            timeout_seconds=self._remaining_timeout_seconds(started_at, timeout_seconds),
+            remaining_tokens=self.token_budget - tokens_used,
         )
         tokens_used += report.get("tokens", 0)
-        if report.get("timed_out"):
-            return self._build_timeout_result(
-                query=query,
-                questions=questions,
-                findings_count=len(all_findings),
-                total_tokens=tokens_used,
-                duration_s=round(time.monotonic() - started_at, 2),
-                timeout_seconds=timeout_seconds,
-                stage="synthesis",
-                cause=report.get("error"),
-            )
+        if report.get("timed_out") or self._is_timed_out(started_at, timeout_seconds):
+            return timed_out("synthesis", report.get("error"))
+        if report.get("error"):
+            return stopped(report["error"])
 
         duration = round(time.monotonic() - started_at, 2)
 
         return ResearchResult(
-            success=not report.get("error"),
+            success=True,
             report=report.get("content", ""),
-            sub_questions=questions,
+            sub_questions=[finding["question"] for finding in all_findings],
             findings_count=len(all_findings),
             total_tokens=tokens_used,
             duration_s=duration,
-            error=report.get("error"),
         )
 
     @staticmethod
@@ -230,13 +235,13 @@ class ResearchAgent:
         return remaining is not None and remaining <= 0
 
     @staticmethod
-    def _resolve_step_timeout(default_timeout: int, timeout_seconds: Optional[float]) -> Optional[int]:
+    def _resolve_step_timeout(default_timeout: int, timeout_seconds: Optional[float]) -> Optional[float]:
         """Clamp one stage timeout to the remaining overall research budget."""
         if timeout_seconds is None:
             return default_timeout
         if timeout_seconds <= 0:
             return None
-        return max(1, math.ceil(min(float(default_timeout), float(timeout_seconds))))
+        return min(default_timeout, timeout_seconds)
 
     @staticmethod
     def _looks_like_timeout_error(error: Any) -> bool:
@@ -252,7 +257,6 @@ class ResearchAgent:
     @staticmethod
     def _build_timeout_result(
         *,
-        query: str,
         questions: List[str],
         findings_count: int,
         total_tokens: int,
@@ -272,7 +276,7 @@ class ResearchAgent:
             error = f"Deep research timed out after {timeout_label}"
         if cause:
             error += f": {cause}"
-        logger.warning("[ResearchAgent] %s", error)
+        logger.warning("[ResearchAgent] timed out during %s after %.2fs", stage or "research", duration_s)
         return ResearchResult(
             success=False,
             report="",
@@ -290,20 +294,31 @@ class ResearchAgent:
         *,
         temperature: float,
         max_tokens: int,
-        timeout: int,
+        timeout: float,
     ) -> Dict[str, Any]:
         """Run a text-only LLM completion via the shared adapter."""
+        raise_if_stock_cancelled()
         response = self.llm_adapter.call_text(
             messages,
             temperature=temperature,
             max_tokens=max_tokens,
             timeout=timeout,
         )
+        tokens = record_agent_usage(response)
+        raise_if_stock_cancelled()
         if response.provider == "error":
-            raise RuntimeError(response.content or "LLM completion failed")
+            error = response.content or "LLM completion failed"
+            return {"content": "", "tokens": tokens, "error": error, "timed_out": self._looks_like_timeout_error(error)}
+        # A provider can return usable accounting data alongside a truncated
+        # or blank completion. Do not publish it as a completed report.
+        if is_truncated_finish_reason(getattr(response, "finish_reason", None)):
+            return {"content": "", "tokens": tokens, "error": "LLM output truncated"}
+        content = (response.content or "").strip()
+        if not content:
+            return {"content": "", "tokens": tokens, "error": "Empty LLM response"}
         return {
-            "content": (response.content or "").strip(),
-            "tokens": response.usage.get("total_tokens", 0),
+            "content": content,
+            "tokens": tokens,
         }
 
     def _decompose_query(
@@ -336,23 +351,31 @@ Return a JSON object:
             completion = self._call_text_completion(
                 messages,
                 temperature=0.3,
-                max_tokens=400,
+                max_tokens=min(400, self.token_budget),
                 timeout=step_timeout,
             )
-            raw = completion["content"]
-            tokens = completion["tokens"]
-
-            # Parse JSON
-            if raw.startswith("```"):
-                raw = re.sub(r'^```(?:json)?\s*', '', raw)
-                raw = re.sub(r'\s*```$', '', raw)
-            parsed = json.loads(raw)
-            return {"questions": parsed.get("questions", [query]), "tokens": tokens}
+        except CancelledError:
+            raise
         except Exception as exc:
-            logger.warning("[ResearchAgent] decompose failed: %s", exc)
-            if timeout_seconds is not None and self._looks_like_timeout_error(exc):
-                return {"questions": [query], "tokens": 0, "timed_out": True, "error": str(exc)}
-            return {"questions": [query], "tokens": 0}
+            logger.warning("[ResearchAgent] decompose failed (%s)", type(exc).__name__)
+            return {"tokens": 0, "timed_out": self._looks_like_timeout_error(exc), "error": model_failure_label(exc)}
+
+        if completion.get("error"):
+            return completion
+        raw = completion["content"]
+        if raw.startswith("```"):
+            raw = re.sub(r'^```(?:json)?\s*', '', raw)
+            raw = re.sub(r'\s*```$', '', raw)
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, RecursionError):
+            parsed = None
+        questions = parsed.get("questions") if isinstance(parsed, dict) else None
+        if not isinstance(questions, list) or not questions or not all(
+            isinstance(q, str) and q.strip() for q in questions
+        ):
+            questions = [query]
+        return {"questions": questions, "tokens": completion["tokens"]}
 
     def _research_sub_question(
         self,
@@ -395,6 +418,7 @@ Token budget remaining: ~{remaining_budget}
                 tool_registry=registry,
                 llm_adapter=self.llm_adapter,
                 max_steps=4,
+                token_budget=remaining_budget,
                 max_wall_clock_seconds=timeout_seconds,
                 # NOTE: do not pass tool_call_timeout_seconds here — under the
                 # first-wins contract it would override the per-tool / category
@@ -415,9 +439,12 @@ Token budget remaining: ~{remaining_budget}
                 "content": result.content,
                 "tokens": result.total_tokens,
                 "success": result.success,
+                "error": result.error if result.provider == "error" else None,
             }
+        except CancelledError:
+            raise
         except Exception as exc:
-            logger.warning("[ResearchAgent] sub-question failed: %s", exc)
+            logger.warning("[ResearchAgent] sub-question failed (%s)", type(exc).__name__)
             if timeout_seconds is not None and self._looks_like_timeout_error(exc):
                 return {
                     "question": question,
@@ -425,9 +452,9 @@ Token budget remaining: ~{remaining_budget}
                     "tokens": 0,
                     "success": False,
                     "timed_out": True,
-                    "error": str(exc),
+                    "error": model_failure_label(exc),
                 }
-            return {"question": question, "content": "", "tokens": 0, "success": False, "error": str(exc)}
+            return {"question": question, "content": "", "tokens": 0, "success": False, "error": model_failure_label(exc)}
 
     def _synthesise_report(
         self,
@@ -435,6 +462,8 @@ Token budget remaining: ~{remaining_budget}
         findings: List[Dict[str, Any]],
         context: Optional[Dict[str, Any]],
         timeout_seconds: Optional[float] = None,
+        *,
+        remaining_tokens: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Synthesise all findings into a coherent research report."""
         findings_text = "\n\n".join(
@@ -465,20 +494,18 @@ Use Markdown formatting.  Be concise but thorough.
             step_timeout = self._resolve_step_timeout(120, timeout_seconds)
             if step_timeout is None:
                 return {"content": "", "tokens": 0, "timed_out": True}
-            completion = self._call_text_completion(
+            return self._call_text_completion(
                 messages,
                 temperature=0.3,
-                max_tokens=2000,
+                max_tokens=min(2000, remaining_tokens) if remaining_tokens is not None else 2000,
                 timeout=step_timeout,
             )
-            content = completion["content"]
-            tokens = completion["tokens"]
-            return {"content": content, "tokens": tokens}
+        except CancelledError:
+            raise
         except Exception as exc:
-            logger.warning("[ResearchAgent] synthesis failed: %s", exc)
-            if timeout_seconds is not None and self._looks_like_timeout_error(exc):
-                return {"content": "", "tokens": 0, "timed_out": True, "error": str(exc)}
-            return {"content": findings_text, "tokens": 0, "error": str(exc)}
+            logger.warning("[ResearchAgent] synthesis failed (%s)", type(exc).__name__)
+            return {"content": "", "tokens": 0, "timed_out": self._looks_like_timeout_error(exc),
+                    "error": model_failure_label(exc)}
 
     def _filtered_registry(self) -> ToolRegistry:
         """Return a registry restricted to research-related tools.
@@ -502,3 +529,4 @@ class ResearchResult:
     duration_s: float = 0.0
     error: Optional[str] = None
     timed_out: bool = False  # A stage/provider timeout or an exhausted overall deadline.
+    trace_id: Optional[str] = None

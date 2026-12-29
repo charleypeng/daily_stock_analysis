@@ -1,6 +1,8 @@
 # Momentum + Low-Volatility Composite Factor Strategy / 动量低波复合因子策略
 
 name: momentum_quality
+method_version: "1.0.0"
+markets: [cn, hk, us]
 display_name: 动量低波复合因子
 description: 融合20/60日价格动量、年化波动率与最大回撤约束，辅以VWAP/OBV资金流确认的中期量化多因子策略。
 category: quant

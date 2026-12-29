@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Daily Stock · #{{ s.report_id }} · {{ s.revision }}</title>
+<style>
+:root{color-scheme:light dark;--paper:#f7f8f4;--ink:#172e29;--soft:#52645e;--rule:#ced8d2;--accent:#066450;--tint:#e2eee8}
+@media(prefers-color-scheme:dark){:root{--paper:#101e1c;--ink:#edf6f0;--soft:#a7bcb5;--rule:#33504a;--accent:#82d3b9;--tint:#1d3731}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(90%,840px);margin:clamp(24px,6vw,72px) auto;overflow-wrap:anywhere}
+header,footer,.line{display:flex;align-items:baseline;justify-content:space-between;gap:6px 16px;flex-wrap:wrap}
+header{border-bottom:2px solid var(--accent);padding-bottom:14px}
+header b{font:700 24px Georgia,serif;letter-spacing:-.6px}
+header b:before{content:"";display:inline-block;width:10px;height:18px;margin-right:12px;background:var(--accent);transform:skew(-20deg)}
+h1{margin:0;letter-spacing:-.04em;font-size:clamp(27px,5vw,44px);line-height:1.25}
+small,footer,dt,time,p,code{font-size:13px;color:var(--soft)}
+code{overflow-wrap:anywhere}
+.lead{margin:30px 0 22px}
+.lead small{display:block;margin-bottom:5px}
+.chip{color:var(--accent);background:var(--tint);padding:5px 12px;border-radius:4px;font-size:13px;font-weight:650}
+dl{margin:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));padding:18px 0;border-top:1px solid var(--rule)}
+dt{margin-bottom:4px}
+dd{margin:0;font-size:clamp(20px,3vw,26px);font-weight:600;line-height:1.3}
+dd small{font-weight:400}
+.bar{display:block;background:var(--rule);height:4px;margin-top:10px}
+.bar i{display:block;height:100%;background:var(--accent)}
+details{border-top:1px solid var(--rule)}
+summary{list-style:none;cursor:pointer;font-weight:650;font-size:17px;padding:14px 0}
+summary::-webkit-details-marker{display:none}
+summary:after{float:right;content:"+";color:var(--accent)}
+details[open]>summary:after{content:"−"}
+summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+summary span{font-size:13px;color:var(--soft);margin-left:10px}
+article{border-left:3px solid var(--rule);margin-bottom:18px;padding:0 0 0 16px}
+article small{display:block;margin:4px 0}
+.dates{display:flex;flex-wrap:wrap;gap:2px 18px}
+.dates time{display:inline-block}
+article b{font-size:16px}
+em{font-style:normal;color:var(--accent);font-weight:600;font-size:13px}
+p{margin:0 0 16px}
+footer{border-top:1px solid var(--rule);padding-top:16px}
+@media print{details>*{display:block!important}summary:after{display:none}article{break-inside:avoid}}
+</style>
+</head>
+{% macro t(zh, en, ko) %}{{ {'zh':zh,'en':en,'ko':ko}[lang] }}{% endmacro %}
+<body>
+<main>
+<header><b>Daily Stock</b><span class="chip">{{ t('私有研究快照','Private snapshot','비공개 리서치') }}</span></header>
+<section class="lead">
+  <small>{{ t('原报告','Source report','원본 보고서') }} #{{ s.report_id }}</small>
+  <div class="line">
+    <h1>{{ t('大盘复盘','Market review','시장 리뷰') if s.markets else s.subject|upper|replace(':',' · ') }}</h1>
+    <time datetime="{{ s.created_at }}">{{ s.created_at|display_time }}</time>
+  </div>
+</section>
+{% if s.markets %}
+  {% for m in s.markets %}
+  <dl>
+    <div><dt>{{ m.region|upper }} · {{ m.code }}</dt><dd>{{ m.price|default('—') }}</dd></div>
+    <div><dt>{{ t('涨跌幅','Change','등락률') }}</dt><dd>{{ '%+.2f%%'|format(m.change) if m.change is defined else '—' }}</dd></div>
+    {% if m.breadth is defined %}
+    {% for label in [t('上涨','Up','상승'),t('平盘','Flat','보합'),t('下跌','Down','하락')] %}
+    <div><dt>{{ label }}</dt><dd>{{ m.breadth[loop.index0] }}</dd></div>
+    {% endfor %}
+    {% endif %}
+  </dl>
+  {% endfor %}
+{% else %}
+  <dl>
+    <div><dt>{{ t('当时信号','Original signal','당시 신호') }}</dt><dd>{{ action or '—' }}</dd></div>
+    <div><dt>{{ t('情绪评分','Sentiment','심리 점수') }}</dt><dd>
+      {% if s.score is not none %}{{ s.score }} <small>/ 100</small><span class="bar"><i style="width:{{ s.score }}%"></i></span>{% else %}—{% endif %}
+    </dd></div>
+    {% for key,label in [('ideal_buy',t('参考买点','Entry','진입가')), ('stop_loss',t('止损位','Stop loss','손절가')), ('take_profit',t('止盈位','Take profit','목표가'))] %}
+    {% if key in s %}<div><dt>{{ label }}</dt><dd>{{ s[key] }}</dd></div>{% endif %}
+    {% endfor %}
+  </dl>
+  <details open>
+    <summary>{{ t('证据索引','Evidence','근거 목록') }}<span>{{ s.evidence|length }}</span></summary>
+    {% for e in s.evidence %}
+    <article>
+      <div class="line"><b>{{ e.host }}</b><em>{{ t('已核对网页','Page checked','웹페이지 확인') if e.verified else t('仅搜索结果','Search result only','검색 결과만') }}</em></div>
+      <small class="dates">
+        <span>{{ t('发布','Published','게시') }} {% if e.published %}<time datetime="{{ e.published }}">{{ e.published|display_time }}</time>{% else %}—{% endif %}</span>
+        <span>{{ t('获取','Retrieved','수집') }} <time datetime="{{ e.retrieved }}">{{ e.retrieved|display_time }}</time></span>
+      </small>
+      <code>{{ e.id }}</code>
+    </article>
+    {% else %}
+    <p>{{ t('原报告未保存可核对的新闻引用。','No verifiable news citations were saved.','확인할 수 있는 뉴스 인용이 없습니다.') }}</p>
+    {% endfor %}
+  </details>
+  <details>
+    <summary>{{ t('研究方法','Research methods','연구 방법') }}<span>{{ s.methods|length }}</span></summary>
+    {% for m in s.methods %}
+    <article>
+      <div class="line"><b>{{ m.name }} · {{ m.version }}</b><em>{{ m.markets|join(' · ')|upper }}</em></div>
+      <small>{{ t('内置策略','Built-in strategy','기본 전략') if m.source == 'builtin' else t('本地策略','Local strategy','로컬 전략') }} · SHA-256</small><code>{{ m.sha256 }}</code>
+    </article>
+    {% else %}
+    <p>{{ t('原报告未记录方法版本。','No method versions were recorded.','기록된 방법 버전이 없습니다.') }}</p>
+    {% endfor %}
+  </details>
+{% endif %}
+<footer>
+  <span>{{ t('历史快照，完整内容见原报告。','Historical snapshot. See the source report for details.','기록 시점의 자료입니다. 자세한 내용은 원본 보고서를 확인하세요.') }}</span>
+  <code>{{ t('版本','Revision','버전') }} {{ s.revision }}</code>
+</footer>
+</main>
+</body>
+</html>

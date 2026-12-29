@@ -19,6 +19,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 import time
 import uuid
@@ -43,6 +44,7 @@ from sqlalchemy import (
     text,
     select,
     and_,
+    case,
     or_,
     delete,
     desc,
@@ -93,6 +95,41 @@ def to_utc_naive_datetime(value: datetime) -> datetime:
     if value.tzinfo is not None and value.utcoffset() is not None:
         return value.astimezone(timezone.utc).replace(tzinfo=None)
     return value
+
+
+@contextmanager
+def read_only_database(database_path: str):
+    """Open an existing SQLite file for inspection without bootstrapping or migration."""
+    from pathlib import Path
+    import sqlite3
+    from types import SimpleNamespace
+
+    uri = Path(database_path).resolve(strict=True).as_uri() + "?mode=ro"
+    engine = create_engine("sqlite://", creator=lambda: sqlite3.connect(uri, uri=True), hide_parameters=True)
+    try:
+        yield SimpleNamespace(get_session=sessionmaker(bind=engine))
+    finally:
+        engine.dispose()
+
+
+def memory_cutoff(as_of: datetime) -> datetime:
+    """Bound a server-selected memory window to a known instant, never the future."""
+    if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
+        raise ValueError("Memory cutoff must be a timezone-aware datetime")
+    return min(as_of.astimezone(timezone.utc), datetime.now(timezone.utc))
+
+
+def sync_magpie_after_commit(db, **events) -> None:
+    """Keep optional network work outside all DB transactions and their retries."""
+    try:
+        config = get_config()
+        project = getattr(config, "magpie_memory_project", "")
+        if isinstance(project, str) and project:
+            from src.services.magpie_memory import sync_after_commit
+
+            sync_after_commit(db, config, **events)
+    except Exception as exc:
+        logger.warning("Magpie memory dispatch skipped (%s)", type(exc).__name__)
 
 
 # === 数据模型定义 ===
@@ -925,6 +962,12 @@ class LLMUsage(Base):
     prompt_tokens = Column(Integer, nullable=False, default=0)
     completion_tokens = Column(Integer, nullable=False, default=0)
     total_tokens = Column(Integer, nullable=False, default=0)
+    trace_id = Column(String(32), nullable=True, index=True)
+    route_model = Column(String(128), nullable=True)
+    gateway_model = Column(String(128), nullable=True)
+    gateway_route_id = Column(String(19), nullable=True)
+    usage_event_id = Column(String(64), nullable=True, unique=True, index=True)
+    reported_cost_usd = Column(Float, nullable=True)
 
     # Sanitized provider usage snapshot; raw prompts, messages, headers, and
     # tokenizer free-text fields are intentionally not persisted here.
@@ -985,6 +1028,12 @@ class LLMUsage(Base):
 
 
 _LLM_USAGE_TELEMETRY_COLUMN_SQL: Dict[str, str] = {
+    "trace_id": "VARCHAR(32)",
+    "route_model": "VARCHAR(128)",
+    "gateway_model": "VARCHAR(128)",
+    "gateway_route_id": "VARCHAR(19)",
+    "usage_event_id": "VARCHAR(64)",
+    "reported_cost_usd": "REAL",
     "provider_usage_json": "TEXT",
     "provider": "VARCHAR(64)",
     "provider_usage_schema_name": "VARCHAR(64)",
@@ -2962,6 +3011,14 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                         continue
                     raise
 
+        # create_all skips indexes on a pre-existing table. Legacy receipts
+        # retain NULL event IDs and are never merged retroactively.
+        with self._engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_llm_usage_usage_event_id ON llm_usage (usage_event_id)"
+            )
+            connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_llm_usage_trace_id ON llm_usage (trace_id)")
+
     def _ensure_intelligence_item_scope_values(self) -> None:
         """Backfill nullable intelligence item scopes so SQLite unique keys work."""
         if not self._is_sqlite_engine:
@@ -3710,7 +3767,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 session.add(history)
                 session.flush()
                 return int(history.id or 0)
-            return self._run_write_transaction(
+            saved_id = self._run_write_transaction(
                 f"save_analysis_history[{result.code}]",
                 _write,
                 is_cancelled=is_current_stock_cancelled if get_current_stock_cancellation() is not None else None,
@@ -3720,6 +3777,9 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         except Exception as e:
             logger.error(f"Failed to save analysis history: {e}")
             return 0
+        if saved_id:
+            sync_magpie_after_commit(self, report_id=saved_id)
+        return saved_id
 
     def update_analysis_history_diagnostics(
         self,
@@ -3808,6 +3868,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         days: int = 30,
         limit: int = 50,
         exclude_query_id: Optional[str] = None,
+        *,
+        as_of: Optional[datetime] = None,
     ) -> List[AnalysisHistory]:
         """
         Query analysis history records.
@@ -3816,11 +3878,16 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         - If query_id is provided, perform exact lookup and ignore days window.
         - If query_id is not provided, apply days-based time filtering.
         - exclude_query_id: exclude records with this query_id (for history comparison).
+        - as_of: optional inclusive upper bound, also for exact query_id lookups.
         """
-        cutoff_date = datetime.now() - timedelta(days=days)
+        # AnalysisHistory stores server-local wall time, unlike UTC signal rows.
+        end = memory_cutoff(as_of).astimezone().replace(tzinfo=None) if as_of is not None else datetime.now()
+        cutoff_date = end - timedelta(days=days)
 
         with self.get_session() as session:
             conditions = []
+            if as_of is not None:
+                conditions.append(AnalysisHistory.created_at <= end)
 
             if query_id:
                 conditions.append(AnalysisHistory.query_id == query_id)
@@ -3847,7 +3914,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             results = session.execute(
                 select(AnalysisHistory)
                 .where(and_(*conditions))
-                .order_by(desc(AnalysisHistory.created_at))
+                .order_by(desc(AnalysisHistory.created_at), desc(AnalysisHistory.id))
                 .limit(limit)
             ).scalars().all()
 
@@ -5552,8 +5619,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         total_tokens: int,
         stock_code: Optional[str] = None,
         **telemetry: Any,
-    ) -> None:
-        """Append one LLM call record to llm_usage."""
+    ) -> bool:
+        """Append a usage record. False means a known receipt already exists."""
         row_values: Dict[str, Any] = {
             "call_type": call_type,
             "model": model or "unknown",
@@ -5564,14 +5631,22 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         }
         for column in _LLM_USAGE_TELEMETRY_COLUMN_SQL:
             row_values[column] = None if column in _LLM_USAGE_DROPPED_FREE_TEXT_COLUMNS else telemetry.get(column)
-        row = LLMUsage(**row_values)
         with self.session_scope() as session:
-            session.add(row)
+            if row_values["usage_event_id"] and self._is_sqlite_engine:
+                result = session.execute(sqlite_insert(LLMUsage).values(**row_values).on_conflict_do_nothing(
+                    index_elements=[LLMUsage.usage_event_id],
+                ))
+                return result.rowcount != 0
+            else:
+                session.add(LLMUsage(**row_values))
+        return True
 
     def get_llm_usage_summary(
         self,
         from_dt: datetime,
         to_dt: datetime,
+        *,
+        trace_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Return aggregated token usage between from_dt and to_dt.
 
@@ -5582,16 +5657,27 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
           by_model: list of {model, calls, prompt_tokens, completion_tokens,
             total_tokens, max_total_tokens}
         """
+        from src.llm.usage import reported_usd
+
         with self.session_scope() as session:
             base_filter = and_(
                 LLMUsage.called_at >= from_dt,
                 LLMUsage.called_at <= to_dt,
             )
+            if trace_id is not None:
+                base_filter = and_(base_filter, LLMUsage.trace_id == trace_id)
+            # A partial sum cannot stand in for the price of the whole run.
+            complete_cost = case(
+                (func.count(LLMUsage.reported_cost_usd) == func.count(LLMUsage.id), func.sum(LLMUsage.reported_cost_usd)),
+                else_=None,
+            ).label("cost")
 
             # Overall totals
             totals = session.execute(
                 select(
                     func.count(LLMUsage.id).label("calls"),
+                    complete_cost,
+                    (func.count(LLMUsage.id) - func.count(LLMUsage.reported_cost_usd)).label("unpriced"),
                     func.coalesce(func.sum(LLMUsage.prompt_tokens), 0).label("prompt_tokens"),
                     func.coalesce(func.sum(LLMUsage.completion_tokens), 0).label("completion_tokens"),
                     func.coalesce(func.sum(LLMUsage.total_tokens), 0).label("tokens"),
@@ -5617,6 +5703,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 select(
                     LLMUsage.model,
                     func.count(LLMUsage.id).label("calls"),
+                    complete_cost,
                     func.coalesce(func.sum(LLMUsage.prompt_tokens), 0).label("prompt_tokens"),
                     func.coalesce(func.sum(LLMUsage.completion_tokens), 0).label("completion_tokens"),
                     func.coalesce(func.sum(LLMUsage.total_tokens), 0).label("tokens"),
@@ -5629,6 +5716,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
 
         return {
             "total_calls": totals.calls,
+            "reported_cost_usd": reported_usd(totals.cost),
+            "unpriced_calls": totals.unpriced,
             "total_prompt_tokens": totals.prompt_tokens,
             "total_completion_tokens": totals.completion_tokens,
             "total_tokens": totals.tokens,
@@ -5646,6 +5735,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 {
                     "model": r.model,
                     "calls": r.calls,
+                    "reported_cost_usd": reported_usd(r.cost),
                     "prompt_tokens": r.prompt_tokens,
                     "completion_tokens": r.completion_tokens,
                     "total_tokens": r.tokens,
@@ -5660,6 +5750,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         from_dt: datetime,
         to_dt: datetime,
         limit: int = 50,
+        *,
+        trace_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Return recent LLM usage audit rows between from_dt and to_dt.
 
@@ -5668,10 +5760,18 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         newest call first, and limit is clamped to the public API range.
         """
         normalized_limit = max(1, min(int(limit or 50), 200))
+        conditions = [LLMUsage.called_at >= from_dt, LLMUsage.called_at <= to_dt]
+        if trace_id is not None:
+            conditions.append(LLMUsage.trace_id == trace_id)
         with self.session_scope() as session:
             rows = session.execute(
                 select(
                     LLMUsage.id,
+                    LLMUsage.trace_id,
+                    LLMUsage.route_model,
+                    LLMUsage.gateway_model,
+                    LLMUsage.gateway_route_id,
+                    LLMUsage.reported_cost_usd,
                     LLMUsage.call_type,
                     LLMUsage.model,
                     LLMUsage.stock_code,
@@ -5680,12 +5780,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     LLMUsage.total_tokens,
                     LLMUsage.called_at,
                 )
-                .where(
-                    and_(
-                        LLMUsage.called_at >= from_dt,
-                        LLMUsage.called_at <= to_dt,
-                    )
-                )
+                .where(*conditions)
                 .order_by(desc(LLMUsage.called_at), desc(LLMUsage.id))
                 .limit(normalized_limit)
             ).all()
@@ -5693,6 +5788,11 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         return [
             {
                 "id": r.id,
+                "trace_id": r.trace_id,
+                "route_model": r.route_model,
+                "gateway_model": r.gateway_model,
+                "gateway_route_id": r.gateway_route_id,
+                "reported_cost_usd": r.reported_cost_usd,
                 "call_type": r.call_type,
                 "model": r.model,
                 "stock_code": r.stock_code,
@@ -5711,31 +5811,60 @@ def get_db() -> DatabaseManager:
     return DatabaseManager.get_instance()
 
 
+def _usage_model(value: Any) -> Optional[str]:
+    from src.llm.native_types import sanitize_error_message
+
+    if not isinstance(value, str) or not 1 <= len(value) <= 128 or not value.isprintable():
+        return None
+    if any(char in value for char in ("?", "#", "@", "://", "=")) or sanitize_error_message(value) != value:
+        return None
+    return value
+
+
 def persist_llm_usage(
     usage: Dict[str, Any],
     model: str,
     call_type: str,
     stock_code: Optional[str] = None,
-) -> None:
-    """Fire-and-forget: write one LLM call record to llm_usage. Never raises."""
+) -> Optional[bool]:
+    """Return False for a proven duplicate, None on storage failure. Never raise."""
     try:
+        from src.llm.usage import parse_usage_count, reported_usd
+        from src.services.run_diagnostics import get_current_diagnostic_context
+
         if usage is None:
             usage = {}
         prompt_cache_telemetry_disabled = bool(
             getattr(usage, _LLM_PROMPT_CACHE_TELEMETRY_DISABLED_ATTR, False)
         )
-        prompt_tokens = _coerce_llm_usage_non_negative_int(usage.get("prompt_tokens")) or 0
-        completion_tokens = _coerce_llm_usage_non_negative_int(usage.get("completion_tokens")) or 0
-        total_tokens = _coerce_llm_usage_non_negative_int(usage.get("total_tokens")) or 0
+        prompt_tokens = parse_usage_count(usage.get("prompt_tokens")) or 0
+        completion_tokens = parse_usage_count(usage.get("completion_tokens")) or 0
+        total_tokens = parse_usage_count(usage.get("total_tokens")) or 0
         telemetry = {
             column: usage.get(column)
             for column in _LLM_USAGE_TELEMETRY_COLUMN_SQL
         }
+        context = get_current_diagnostic_context()
+        trace = context.trace_id if context is not None else None
+        trace = trace if isinstance(trace, str) and re.fullmatch(r"[a-f0-9]{32}", trace) else None
+        telemetry["trace_id"] = trace
+        telemetry["route_model"] = _usage_model(usage.get("route_model"))
+        telemetry["gateway_model"] = _usage_model(usage.get("gateway_model"))
+        route = usage.get("gateway_route_id")
+        telemetry["gateway_route_id"] = route if isinstance(route, str) and re.fullmatch(r"[1-9][0-9]{0,18}", route) else None
+        telemetry["reported_cost_usd"] = reported_usd(usage.get("reported_cost_usd"))
+        telemetry["usage_event_id"] = None
+        fingerprint = usage.get("request_fingerprint")
+        if trace and isinstance(fingerprint, str) and re.fullmatch(r"[a-f0-9]{64}", fingerprint):
+            # Match a receipt within one task only. Equal prompts or token counts
+            # do not establish that two provider requests were the same call.
+            identity = json.dumps([trace, stock_code or context.stock_code, call_type, telemetry["route_model"], fingerprint])
+            telemetry["usage_event_id"] = hashlib.sha256(identity.encode("utf-8")).hexdigest()
         if prompt_cache_telemetry_disabled:
             for column in _LLM_PROMPT_CACHE_TELEMETRY_COLUMNS:
                 telemetry[column] = None
         for column in _LLM_USAGE_INTEGER_TELEMETRY_COLUMNS:
-            telemetry[column] = _coerce_llm_usage_non_negative_int(telemetry.get(column))
+            telemetry[column] = parse_usage_count(telemetry.get(column))
         telemetry["normalized_prompt_tokens"] = (
             telemetry.get("normalized_prompt_tokens")
             if telemetry.get("normalized_prompt_tokens") is not None
@@ -5769,9 +5898,9 @@ def persist_llm_usage(
                 "no_usage" if not has_usage_payload else "unknown"
             )
         db = DatabaseManager.get_instance()
-        db.record_llm_usage(
+        return db.record_llm_usage(
             call_type=call_type,
-            model=model,
+            model=telemetry["gateway_model"] or _usage_model(model) or "unknown",
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
@@ -5779,26 +5908,8 @@ def persist_llm_usage(
             **telemetry,
         )
     except Exception as exc:
-        logging.getLogger(__name__).warning("[LLM usage] failed to persist usage record: %s", exc)
-
-
-def _coerce_llm_usage_non_negative_int(value: Any) -> Optional[int]:
-    if value is None:
+        logger.warning("Failed to persist LLM usage record (%s)", type(exc).__name__)
         return None
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if value >= 0 else None
-    if isinstance(value, float):
-        if value < 0 or not value.is_integer():
-            return None
-        return int(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if not text or not text.isdigit():
-            return None
-        return int(text)
-    return None
 
 
 if __name__ == "__main__":

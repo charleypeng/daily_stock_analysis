@@ -21,7 +21,7 @@ from src.agent.agents.base_agent import (
     coerce_text,
 )
 from src.agent.tools.fxmacrodata_tools import fxmacrodata_tool_names
-from src.agent.protocols import AgentContext, AgentOpinion
+from src.agent.protocols import AgentContext, AgentOpinion, is_valid_strategy_signal
 from src.agent.runner import try_parse_json
 from src.report_language import normalize_report_language
 
@@ -160,14 +160,6 @@ Return **only** a JSON object:
             logger.warning("[IntelAgent] failed to parse opinion JSON")
             return None
 
-        # Cache parsed intel so downstream agents (especially RiskAgent) can
-        # reuse it instead of re-searching the same evidence.
-        ctx.set_data("intel_opinion", parsed)
-
-        # Propagate risk alerts to context
-        for alert in coerce_str_list(parsed.get("risk_alerts")):
-            ctx.add_risk_flag(category="intel", description=alert)
-
         signal = coerce_text(parsed.get("signal"), default="hold", fallback_on_empty=True)
         confidence, conf_valid = coerce_confidence(
             parsed.get("confidence"),
@@ -175,6 +167,18 @@ Return **only** a JSON object:
             present=("confidence" in parsed),
         )
         reasoning = coerce_text(parsed.get("reasoning"), default="")
+        if self._requires_structured_opinion(ctx) and (
+            not is_valid_strategy_signal(parsed.get("signal")) or not conf_valid
+            or not isinstance(parsed.get("reasoning"), str) or not reasoning.strip()
+        ):
+            logger.warning("[IntelAgent] incomplete intelligence assessment")
+            return None
+
+        # Only publish an accepted assessment to the other stages.
+        ctx.set_data("intel_opinion", parsed)
+        for alert in coerce_str_list(parsed.get("risk_alerts")):
+            ctx.add_risk_flag(category="intel", description=alert)
+
         opinion = AgentOpinion(
             agent_name=self.agent_name,
             signal=signal,

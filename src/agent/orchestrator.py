@@ -44,6 +44,7 @@ from src.agent.disagreement import (
     should_trigger_evidence_debate,
 )
 from src.agent.llm_adapter import LLMToolAdapter
+from src.agent.role_policy import CallBudget, RoleRule, parse_role_policy
 from src.core.stock_execution_context import raise_if_stock_cancelled, stock_child_thread_pool
 from src.agent.protocols import (
     AgentContext,
@@ -270,6 +271,7 @@ class AgentOrchestrator:
         self.mode = normalized_mode if normalized_mode in VALID_MODES else "standard"
         self.skill_manager = skill_manager
         self.config = config
+        self.role_policy = parse_role_policy(config)
         self.strategy_engine = StrategyEngine()
 
     def _get_timeout_seconds(self) -> int:
@@ -432,6 +434,13 @@ class AgentOrchestrator:
             else:
                 # Default or lowered — keep per-agent limit as ceiling.
                 agent.max_steps = min(agent.max_steps, self.max_steps)
+        project = getattr(self.config, "magpie_memory_project", "")
+        if self.role_policy or (isinstance(project, str) and project):
+            name = agent.agent_name
+            rule = self.role_policy.roles.get(name) if self.role_policy else None
+            # Private portfolio references belong to oversight and synthesis.
+            # Optional specialists do not inherit decision-stage access.
+            agent.role_rule = rule or RoleRule(memory=name in {"decision", "risk"})
         return agent
 
     def _callable_accepts_timeout_kwarg(self, func: Any) -> Optional[bool]:
@@ -584,6 +593,8 @@ class AgentOrchestrator:
         )
         ctx.session_id = session_id
         ctx.meta["response_mode"] = "chat"
+        if resolved_turn is not None and resolved_turn.memory_section:
+            ctx.meta["analysis_memory_section"] = resolved_turn.memory_section
         if scope_resolution.stock_scope is not None:
             ctx.meta["stock_scope"] = scope_resolution.stock_scope
 
@@ -679,6 +690,8 @@ class AgentOrchestrator:
         t0 = time.time()
         timeout_s = self._get_timeout_seconds()
 
+        if self.role_policy:
+            ctx.meta["_role_budget"] = CallBudget(self.role_policy.max_calls)
         agents = self._build_agent_chain(ctx)
         debate_enabled = bool(getattr(self.config, "agent_debate_enabled", False))
         specialist_agents_inserted = False
@@ -1034,6 +1047,28 @@ class AgentOrchestrator:
         stats.models_used = list(dict.fromkeys(models_used))
 
         dashboard, content = self._resolve_final_output(ctx, parse_dashboard=parse_dashboard)
+        if self.role_policy and ctx.meta.get("degraded_stages"):
+            language = normalize_report_language(ctx.meta.get("report_language"))
+            missing = list(dict.fromkeys(
+                "skill" if is_skill_agent_name(entry["stage_name"]) else entry["stage_name"]
+                for entry in ctx.meta["degraded_stages"]
+            ))
+            names = {
+                "zh": {"technical": "技术", "intel": "情报", "risk": "风险", "skill": "策略"},
+                "ko": {"technical": "기술", "intel": "정보", "risk": "위험", "skill": "전략"},
+                "en": {},
+            }[language]
+            roles = ", ".join(names.get(name, name) for name in missing)
+            note = {
+                "zh": f"以下环节未完成，本次结论缺少相应依据（{roles}）。",
+                "ko": f"다음 단계가 완료되지 않아 관련 근거가 부족합니다 ({roles}).",
+                "en": f"The following stages could not provide evidence ({roles}).",
+            }[language]
+            if dashboard is not None:
+                dashboard = self._mark_partial_dashboard(dashboard, note=note, report_language=language)
+                content = json.dumps(dashboard, ensure_ascii=False, indent=2)
+            elif content:
+                content = f"{note}\n\n{content}"
 
         model_str = ", ".join(dict.fromkeys(m for m in models_used if m))
         provider = stats.models_used[0] if stats.models_used else ""

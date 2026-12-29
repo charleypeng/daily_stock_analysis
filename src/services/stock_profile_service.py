@@ -13,6 +13,7 @@ from src.services.alert_service import AlertService
 from src.services.history_service import HistoryService
 from src.services.intelligence_service import IntelligenceService
 from src.services.market_symbol_utils import get_suffix_market
+from src.services.news_citations import stored_news_citations
 from src.services.research_artifact_service import build_research_artifact
 from src.services.stock_code_utils import resolve_daily_stock_identity
 from src.services.stock_service import StockService
@@ -413,6 +414,7 @@ class StockProfileService:
             },
             "details": {
                 "news_content": detail.get("news_content"),
+                "news_citations": stored_news_citations(raw_result, detail.get("stock_code")),
                 "empty_news_disclosure": detail.get("empty_news_disclosure"),
                 "analysis_context_pack_overview": context_overview,
                 "financial_report": detail.get("financial_report")

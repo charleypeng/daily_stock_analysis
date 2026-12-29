@@ -17,22 +17,11 @@ from typing import Optional
 from src.agent.agents.base_agent import BaseAgent, coerce_text
 from src.agent.protocols import AgentContext, AgentOpinion
 from src.agent.runner import try_parse_json
+from src.agent.skills.base import DEFAULT_SKILL_TOOL_NAMES, Skill
 from src.agent.skills.defaults import build_skill_agent_name
 from src.report_language import localize_strategy_skill, normalize_report_language
 
 logger = logging.getLogger(__name__)
-
-
-DEFAULT_SKILL_TOOL_NAMES: tuple[str, ...] = (
-    "get_daily_history",
-    "analyze_trend",
-    "get_realtime_quote",
-    "calculate_quant_factors",
-    "get_chip_distribution",
-    "get_stock_info",
-    "get_sector_rankings",
-    "search_stock_news",
-)
 
 
 class SkillAgent(BaseAgent):
@@ -64,6 +53,11 @@ class SkillAgent(BaseAgent):
             self.tool_names = list(self._skill.required_tools)
         else:
             self.tool_names = list(DEFAULT_SKILL_TOOL_NAMES)
+        if isinstance(self._skill, Skill) and self._skill.method_version:
+            self.tool_names = [
+                name for name in self.tool_names if name in DEFAULT_SKILL_TOOL_NAMES
+                and (tool := self.tool_registry.get(name)) is not None and tool.policy.read_only is True
+            ]
 
     @staticmethod
     def _load_skill(skill_id: str):
@@ -86,6 +80,8 @@ class SkillAgent(BaseAgent):
                 if lang == "zh"
                 else localize_strategy_skill(self.skill_id, lang)
             )
+            if isinstance(self._skill, Skill):
+                display += self._skill.version_label()
         else:
             instructions = f"Evaluate the '{self.skill_id}' skill."
             display = self.skill_id if lang == "zh" else localize_strategy_skill(self.skill_id, lang)
@@ -153,6 +149,7 @@ Return **only** a JSON object:
             agent_name=self.agent_name,
             signal=parsed.get("signal"),  # None if missing — no silent default
             confidence=confidence_value,
+            skill_version=(self._skill.method_version or None) if isinstance(self._skill, Skill) else None,
             reasoning=coerce_text(parsed.get("reasoning"), default=""),
             raw_data=parsed,
         )

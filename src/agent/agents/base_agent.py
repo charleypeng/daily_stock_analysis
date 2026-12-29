@@ -27,6 +27,7 @@ from src.agent.protocols import (
     StageStatus,
 )
 from src.agent.runner import RunLoopResult, run_agent_loop
+from src.agent.role_policy import CallBudget, RoleRule, role_context
 from src.agent.skills.defaults import extract_skill_id
 from src.agent.stock_scope import sanitize_portfolio_context_for_llm
 from src.agent.tools.registry import ToolRegistry
@@ -148,6 +149,7 @@ class BaseAgent(ABC):
         self.skill_instructions = skill_instructions
         self.technical_skill_policy = technical_skill_policy
         self.memory = AgentMemory.from_config()
+        self.role_rule: Optional[RoleRule] = None
 
     # -----------------------------------------------------------------
     # Abstract interface
@@ -217,6 +219,10 @@ class BaseAgent(ABC):
     # Execution
     # -----------------------------------------------------------------
 
+    def _requires_structured_opinion(self, ctx: AgentContext) -> bool:
+        """Policy-controlled supporting stages must not create default opinions."""
+        return self.agent_name in {"intel", "risk"} and isinstance(ctx.meta.get("_role_budget"), CallBudget)
+
     def run(
         self,
         ctx: AgentContext,
@@ -233,7 +239,7 @@ class BaseAgent(ABC):
         5. Append the opinion to ``ctx.opinions``.
         """
         from src.agent.news_evidence import (
-            NewsEvidenceAccumulator, get_current_news_evidence, reset_news_evidence_scope,
+            get_current_news_evidence, reset_news_evidence_scope,
             set_news_evidence_accumulator,
         )
 
@@ -244,15 +250,14 @@ class BaseAgent(ABC):
         token = None
 
         try:
-            messages = self._build_messages(ctx)
+            prompt_ctx = role_context(ctx, self.agent_name, self.role_rule) if self.role_rule else ctx
+            registry = self._filtered_registry()
+            messages = self._build_messages(prompt_ctx)
             # The decision prompt is assembled above, after all parallel opinions
             # have been joined. Attribute other stages' tool calls independently.
             if parent is not None and self.agent_name != "decision":
-                stage = NewsEvidenceAccumulator()
+                stage = parent.stage()
                 token = set_news_evidence_accumulator(stage)
-
-            # Restrict tools if the agent declares a subset
-            registry = self._filtered_registry()
 
             from src.agent.tool_semantics import ToolFailureFact, normalize_task_type
 
@@ -269,6 +274,12 @@ class BaseAgent(ABC):
                 if self.agent_name in {"decision", "risk"}
                 else ()
             )
+            role_options = {}
+            if self.role_rule and self.role_rule.model:
+                role_options["role_model"] = self.role_rule.model
+            budget = ctx.meta.get("_role_budget")
+            if isinstance(budget, CallBudget):
+                role_options["take_model_call"] = lambda: budget.take(self.agent_name)
             loop_result: RunLoopResult = run_agent_loop(
                 messages=messages,
                 tool_registry=registry,
@@ -280,6 +291,7 @@ class BaseAgent(ABC):
                 emit_stage_events=False,
                 task_type=task_type,
                 upstream_tool_failures=upstream_failures,
+                **role_options,
             )
 
             result.tokens_used = loop_result.total_tokens
@@ -308,6 +320,11 @@ class BaseAgent(ABC):
 
             # Post-process into structured opinion
             opinion = self.post_process(ctx, loop_result.content)
+            if opinion is None and self._requires_structured_opinion(ctx):
+                result.status = StageStatus.FAILED
+                result.failure_reason = StageFailureReason.STAGE_FAILURE
+                result.error = "Missing structured assessment"
+                return result
             if opinion is not None:
                 opinion.agent_name = self.agent_name
                 opinion.source_evidence_ids = tuple(dict.fromkeys(
@@ -450,14 +467,21 @@ class BaseAgent(ABC):
 
         If ``tool_names`` is None (default), the full registry is returned.
         """
-        if self.tool_names is None:
+        # ResearchAgent delegates here without inheriting BaseAgent.
+        role_rule = getattr(self, "role_rule", None)
+        if self.tool_names is None and not role_rule:
             return self.tool_registry
 
         from src.agent.tools.registry import ToolRegistry as TR
         # Carry the source registry's category-timeout map so the filtered subset
         # still enforces the per-category ceilings (review OR-COM-7f3d3f5b).
         filtered = TR(category_timeout_map=self.tool_registry.category_timeout_map)
-        for name in self.tool_names:
+        for name in self.tool_names or ():
+            if role_rule:
+                if role_rule.tools is not None and name not in role_rule.tools:
+                    continue
+                if not role_rule.memory and name in {"get_analysis_context", "get_portfolio_snapshot", "get_portfolio_risk"}:
+                    continue
             tool_def = self.tool_registry.get(name)
             if tool_def:
                 filtered.register(tool_def)
@@ -467,7 +491,7 @@ class BaseAgent(ABC):
 
     def _build_memory_context(self, ctx: AgentContext) -> str:
         """Summarise recent analysis history for prompt injection."""
-        if not self.memory.enabled or not ctx.stock_code:
+        if (self.role_rule and not self.role_rule.memory) or not self.memory.enabled or not ctx.stock_code:
             return ""
 
         has_structured_memory = bool(str(ctx.meta.get("analysis_memory_section") or "").strip())
@@ -508,7 +532,7 @@ class BaseAgent(ABC):
 
     def _apply_memory_calibration(self, ctx: AgentContext, opinion: AgentOpinion, result: StageResult) -> None:
         """Adjust confidence using historical calibration when enabled."""
-        if not self.memory.enabled:
+        if (self.role_rule and not self.role_rule.memory) or not self.memory.enabled:
             return
 
         skill_id = extract_skill_id(self.agent_name)

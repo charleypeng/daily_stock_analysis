@@ -1631,6 +1631,25 @@
               "title": "Period"
             },
             "description": "'today' | 'month' | 'all'"
+          },
+          {
+            "name": "trace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "DSA analysis trace ID",
+              "title": "Trace Id"
+            },
+            "description": "DSA analysis trace ID"
           }
         ],
         "responses": {
@@ -1691,6 +1710,25 @@
               "title": "Limit"
             },
             "description": "Recent call records to include"
+          },
+          {
+            "name": "trace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "DSA analysis trace ID",
+              "title": "Trace Id"
+            },
+            "description": "DSA analysis trace ID"
           }
         ],
         "responses": {
@@ -4601,6 +4639,70 @@
               }
             },
             "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/skills": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Get Skills",
+        "description": "Get available agent strategy skills.",
+        "operationId": "get_skills_api_v1_agent_skills_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agent/research": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Agent Research",
+        "description": "Run a deep-research query via the ResearchAgent.\n\nSimilar to the ``/research`` bot command but exposed as a REST endpoint.",
+        "operationId": "agent_research_api_v1_agent_research_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
         }
       }
@@ -7785,6 +7887,22 @@
               "market_structure": {
                 "type": "object",
                 "description": "市场结构上下文（题材主线与个股市场位置信息，JSON）"
+              },
+              "news_citations": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/components/schemas/NewsCitation"
+                    },
+                    "type": "array",
+                    "maxItems": 5
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "News Citations",
+                "description": "分析时使用的外部新闻引用"
               }
             }
           },
@@ -10096,6 +10214,23 @@
             "type": "integer",
             "title": "Total Calls"
           },
+          "unpriced_calls": {
+            "type": "integer",
+            "title": "Unpriced Calls",
+            "default": 0
+          },
+          "reported_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Cost Usd",
+            "description": "Sum of explicit USD charges, null for empty or partially priced results."
+          },
           "total_prompt_tokens": {
             "type": "integer",
             "title": "Total Prompt Tokens",
@@ -10163,6 +10298,61 @@
           "model": {
             "type": "string",
             "title": "Model"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          },
+          "route_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Model"
+          },
+          "gateway_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Model"
+          },
+          "gateway_route_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Route Id"
+          },
+          "reported_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Cost Usd"
           },
           "stock_code": {
             "anyOf": [
@@ -10262,6 +10452,17 @@
             "type": "integer",
             "title": "Max Total Tokens",
             "default": 0
+          },
+          "reported_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Cost Usd"
           }
         },
         "type": "object",
@@ -10292,6 +10493,23 @@
           "total_calls": {
             "type": "integer",
             "title": "Total Calls"
+          },
+          "unpriced_calls": {
+            "type": "integer",
+            "title": "Unpriced Calls",
+            "default": 0
+          },
+          "reported_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Cost Usd",
+            "description": "Sum of explicit USD charges, null for empty or partially priced results."
           },
           "total_prompt_tokens": {
             "type": "integer",
@@ -12985,6 +13203,18 @@
               }
             ],
             "title": "Error"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id",
+            "description": "Server-generated ID for usage reconciliation"
           }
         },
         "type": "object",
@@ -13619,6 +13849,132 @@
         ],
         "title": "TradeTape",
         "description": "A single venue's bounded snapshot, ordered from oldest trade to newest."
+      },
+      "NewsCitation": {
+        "properties": {
+          "evidence_id": {
+            "type": "string",
+            "title": "Evidence Id"
+          },
+          "canonical_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9.^_-]{1,40}$",
+            "title": "Canonical Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At"
+          },
+          "page_verified": {
+            "type": "boolean",
+            "title": "Page Verified"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "evidence_id",
+          "canonical_id",
+          "title",
+          "url",
+          "source",
+          "retrieved_at",
+          "page_verified"
+        ],
+        "title": "NewsCitation",
+        "description": "Bounded evidence, without page text, arbitrary metadata or quote fields."
+      },
+      "SkillInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description"
+        ],
+        "title": "SkillInfo"
+      },
+      "SkillsResponse": {
+        "properties": {
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/SkillInfo"
+            },
+            "type": "array",
+            "title": "Skills"
+          },
+          "default_skill_id": {
+            "type": "string",
+            "title": "Default Skill Id",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "skills"
+        ],
+        "title": "SkillsResponse"
       }
     },
     "securitySchemes": {

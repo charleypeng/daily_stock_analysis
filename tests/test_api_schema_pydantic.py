@@ -286,6 +286,24 @@ def test_decision_signal_static_api_spec_matches_runtime_paths() -> None:
     assert status_schema["enum"] == ["active", "expired", "invalidated", "closed", "archived"]
 
 
+def test_magpie_response_fields_match_published_api_spec() -> None:
+    spec_path = Path(__file__).resolve().parents[1] / "docs" / "architecture" / "api_spec.json"
+    published = json.loads(spec_path.read_text(encoding="utf-8"))
+    runtime = create_app().openapi()
+    for path in ("/api/v1/usage/summary", "/api/v1/usage/dashboard", "/api/v1/agent/skills", "/api/v1/agent/research"):
+        assert published["paths"][path] == runtime["paths"][path]
+    schemas = published["components"]["schemas"]
+    models = runtime["components"]["schemas"]
+    for name in (
+        "ModelBreakdown", "NewsCitation", "ResearchResponse", "SkillInfo", "SkillsResponse",
+        "UsageCallRecord", "UsageDashboardResponse", "UsageSummaryResponse",
+    ):
+        assert schemas[name] == models[name]
+    # The published AnalysisReport inlines its details object.
+    details = schemas["AnalysisReport"]["properties"]["details"]
+    assert details["properties"]["news_citations"] == models["ReportDetails"]["properties"]["news_citations"]
+
+
 def test_v1_prefix_is_applied_at_app_mount_level() -> None:
     assert api_v1_router.prefix == ""
 

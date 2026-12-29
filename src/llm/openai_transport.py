@@ -41,6 +41,7 @@ from src.llm.native_types import (
     parse_strict_bool,
 )
 from src.llm.sse import SSEStreamState, iter_sse_json_events
+from src.llm.usage import parse_usage_count, reported_usd
 from src.llm.bedrock_wire import Route as BedrockRoute, Stream as BedrockStream
 
 _CHAT_COMPLETIONS_OPTIONAL_KEYS = (
@@ -163,7 +164,7 @@ def _merge_request_defaults(
     return merged
 
 
-def _normalize_usage(raw_usage: Any) -> Optional[NativeUsage]:
+def _normalize_usage(raw_usage: Any, *, previous: Optional[NativeUsage] = None) -> Optional[NativeUsage]:
     if not isinstance(raw_usage, Mapping):
         return None
     prompt_tokens = raw_usage.get("prompt_tokens")
@@ -173,13 +174,26 @@ def _normalize_usage(raw_usage: Any) -> Optional[NativeUsage]:
     if completion_tokens is None:
         completion_tokens = raw_usage.get("output_tokens")
     total_tokens = raw_usage.get("total_tokens")
+    # Counters are cumulative. Some gateways split price, input and output
+    # into separate SSE frames. Only carry fields within this one response.
+    if previous is not None:
+        if prompt_tokens is None:
+            prompt_tokens = previous.prompt_tokens
+        if completion_tokens is None:
+            completion_tokens = previous.completion_tokens
+    raw_counts = (prompt_tokens, completion_tokens, total_tokens)
+    counts = tuple(parse_usage_count(value) for value in raw_counts)
+    # Bad telemetry must not discard a valid paid answer and trigger a retry.
+    invalid_counts = any(raw is not None and value is None for raw, value in zip(raw_counts, counts))
+    prompt_tokens, completion_tokens, total_tokens = counts
     if total_tokens is None and prompt_tokens is not None and completion_tokens is not None:
-        try:
-            total_tokens = int(prompt_tokens) + int(completion_tokens)
-        except (TypeError, ValueError):
-            total_tokens = None
+        total_tokens = parse_usage_count(prompt_tokens + completion_tokens)
+        invalid_counts = invalid_counts or total_tokens is None
+    if previous and previous.total_tokens is not None and raw_usage.get("total_tokens") is None:
+        # A subsequent breakdown may be partial or omit additional billed tokens.
+        total_tokens = max(previous.total_tokens, total_tokens or 0)
 
-    prompt_details: Optional[Dict[str, Any]] = None
+    prompt_details = previous.prompt_tokens_details if previous else None
     for detail_key in ("prompt_tokens_details", "input_tokens_details"):
         raw_detail = raw_usage.get(detail_key)
         if isinstance(raw_detail, Mapping):
@@ -188,14 +202,18 @@ def _normalize_usage(raw_usage: Any) -> Optional[NativeUsage]:
     if prompt_details is None and raw_usage.get("prompt_cache_hit_tokens") is not None:
         prompt_details = {"cached_tokens": raw_usage.get("prompt_cache_hit_tokens")}
 
-    completion_details: Optional[Dict[str, Any]] = None
+    completion_details = previous.completion_tokens_details if previous else None
     for detail_key in ("completion_tokens_details", "output_tokens_details"):
         raw_detail = raw_usage.get(detail_key)
         if isinstance(raw_detail, Mapping):
             completion_details = dict(raw_detail)
             break
 
-    extra: Dict[str, Any] = {}
+    extra = dict(previous.extra) if previous else {}
+    # Only an explicitly denominated provider amount can be reconciled.
+    cost = reported_usd(raw_usage.get("cost_usd"))
+    if cost is not None:
+        extra["cost_usd"] = cost
     for key in (
         "prompt_cache_hit_tokens",
         "prompt_cache_miss_tokens",
@@ -207,9 +225,10 @@ def _normalize_usage(raw_usage: Any) -> Optional[NativeUsage]:
             extra[key] = raw_usage.get(key)
 
     return NativeUsage(
-        prompt_tokens=int(prompt_tokens) if prompt_tokens is not None else None,
-        completion_tokens=int(completion_tokens) if completion_tokens is not None else None,
-        total_tokens=int(total_tokens) if total_tokens is not None else None,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=total_tokens,
+        invalid_counts=invalid_counts or bool(previous and previous.invalid_counts),
         prompt_tokens_details=prompt_details,
         completion_tokens_details=completion_details,
         extra=extra,
@@ -967,12 +986,13 @@ def parse_chat_completion_stream_chunk(
     default_model: str = "",
     provider: str = "openai",
     secrets: Iterable[str] = (),
+    previous_usage: Optional[NativeUsage] = None,
 ) -> Optional[NativeStreamChunk]:
     """Normalize a single Chat Completions SSE JSON chunk into :class:`NativeStreamChunk`."""
     check_in_band_json_error(payload, provider=provider, secrets=secrets)
 
     raw_choices = payload.get("choices") or []
-    usage = _normalize_usage(payload.get("usage"))
+    usage = _normalize_usage(payload.get("usage"), previous=previous_usage)
     choices: List[NativeChoice] = []
     for idx, raw_choice in enumerate(raw_choices):
         if not isinstance(raw_choice, Mapping):
@@ -1040,6 +1060,7 @@ def _iter_chat_stream_chunks(
 ) -> Iterator[NativeStreamChunk]:
     """Stream OpenAI Chat Completions SSE chunks, requiring ``[DONE]`` terminal marker."""
     state = SSEStreamState()
+    previous_usage = None
     for _ev, data in iter_sse_json_events(
         byte_chunks,
         state=state,
@@ -1053,8 +1074,11 @@ def _iter_chat_stream_chunks(
             default_model=default_model,
             provider=provider,
             secrets=secrets,
+            previous_usage=previous_usage,
         )
         if chunk is not None:
+            if chunk.usage is not None:
+                previous_usage = chunk.usage
             yield chunk
 
     if not state.saw_done:

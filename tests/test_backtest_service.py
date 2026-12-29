@@ -62,6 +62,8 @@ class BacktestServiceTestCase(unittest.TestCase):
                 "DATABASE_PATH",
                 "BACKTEST_EVAL_WINDOW_DAYS",
                 "BACKTEST_ENGINE_VERSION",
+                "MAGPIE_MEMORY_PROJECT",
+                "MAGPIE_MEMORY_TRANSPORT",
             )
         }
         self._env_path = os.path.join(self._temp_dir.name, ".env")
@@ -73,6 +75,8 @@ class BacktestServiceTestCase(unittest.TestCase):
         os.environ["BACKTEST_EVAL_WINDOW_DAYS"] = "3"
         # API modules can load the developer's .env during test collection.
         os.environ.pop("BACKTEST_ENGINE_VERSION", None)
+        os.environ.pop("MAGPIE_MEMORY_PROJECT", None)
+        os.environ.pop("MAGPIE_MEMORY_TRANSPORT", None)
 
         Config._instance = None
         DatabaseManager.reset_instance()
@@ -3983,6 +3987,37 @@ class BacktestServiceTestCase(unittest.TestCase):
         recent = service.get_recent_evaluations(code="601318", eval_window_days=1, page=1, limit=20)
         self.assertEqual(recent["total"], 0)
         self.assertEqual(recent["items"], [])
+
+    def test_replace_batch_preserves_other_reports_windows_and_engines(self) -> None:
+        with self.db.get_session() as session:
+            first = session.query(AnalysisHistory.id).scalar()
+            other = AnalysisHistory(query_id="q2", code="600519")
+            session.add(other)
+            session.commit()
+            second = other.id
+
+        def review(history_id, days, engine, value):
+            return BacktestResult(
+                analysis_history_id=history_id, code="600519", eval_status="completed",
+                eval_window_days=days, engine_version=engine, stock_return_pct=value,
+            )
+
+        repo = BacktestRepository(self.db)
+        existing = {
+            (rid, days, version): 1.0
+            for rid in (first, second)
+            for days, version in ((5, "v1"), (5, "v2"), (10, "v1"))
+        }
+        repo.save_results_batch([review(*key, value) for key, value in existing.items()])
+        changes = {(first, 5, "v2"): 2.0, (second, 10, "v1"): 3.0}
+        saved = repo.save_results_batch(
+            [review(*key, value) for key, value in changes.items()], replace_existing=True,
+        )
+        self.assertEqual(saved, 2)
+        self.assertEqual({
+            (r.analysis_history_id, r.eval_window_days, r.engine_version): r.stock_return_pct
+            for r in repo.list_results(code="600519")
+        }, {**existing, **changes})
 
     def test_save_results_batch_acquires_write_lock_before_verifying_snapshot_across_connections(self) -> None:
         import sqlite3

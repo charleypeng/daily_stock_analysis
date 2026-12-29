@@ -1851,6 +1851,45 @@ class TestLLMUsageMigration(unittest.TestCase):
 
             self._assert_all_telemetry_columns(db_path)
 
+    def test_receipt_migration_preserves_historical_and_legacy_writes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "legacy.sqlite"
+            self._create_legacy_usage_db(path)
+            legacy_insert = (
+                "INSERT INTO llm_usage (call_type, model, total_tokens, called_at) "
+                "VALUES ('agent', 'legacy', 7, ?)"
+            )
+            with sqlite3.connect(path) as conn:
+                conn.execute(legacy_insert, (datetime.now().isoformat(sep=" "),))
+
+            DatabaseManager.reset_instance()
+            db = DatabaseManager(db_url=f"sqlite:///{path}")
+            db._ensure_llm_usage_telemetry_columns()
+            with sqlite3.connect(path) as conn:
+                # Old writers omit both the event ID and price, including after a downgrade.
+                conn.execute(legacy_insert, (datetime.now().isoformat(sep=" "),))
+                indexes = {row[1]: row[2] for row in conn.execute("PRAGMA index_list(llm_usage)")}
+                self.assertEqual(indexes["ix_llm_usage_usage_event_id"], 1)
+                self.assertEqual(indexes["ix_llm_usage_trace_id"], 0)
+                rows = conn.execute(
+                    "SELECT total_tokens, trace_id, usage_event_id, reported_cost_usd FROM llm_usage"
+                ).fetchall()
+                self.assertEqual(rows, [(7, None, None, None)] * 2)
+
+            event = dict(usage_event_id="a" * 64, trace_id="b" * 32, reported_cost_usd=0.0)
+            self.assertTrue(db.record_llm_usage("agent", "priced", 2, 3, 5, **event))
+            self.assertFalse(db.record_llm_usage("agent", "priced", 2, 3, 5, **event))
+            now = datetime.now()
+            period = (now - timedelta(days=1), now + timedelta(days=1))
+            all_calls = db.get_llm_usage_summary(*period)
+            self.assertEqual(all_calls["total_calls"], 3)
+            self.assertEqual(all_calls["total_tokens"], 19)
+            self.assertEqual(all_calls["unpriced_calls"], 2)
+            self.assertIsNone(all_calls["reported_cost_usd"])
+            run = db.get_llm_usage_summary(*period, trace_id=event["trace_id"])
+            self.assertEqual(run["total_calls"], 1)
+            self.assertEqual(run["reported_cost_usd"], 0.0)
+
     def test_existing_sqlite_table_gets_partial_missing_columns(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "legacy.sqlite"

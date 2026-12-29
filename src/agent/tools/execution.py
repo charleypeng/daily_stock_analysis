@@ -537,6 +537,13 @@ def _prepare_runner_tool_call(
     stock_scope: Any = None,
 ) -> _PreparedToolCall:
     """Validate stock scope and resolve canonical exact execution key once before dispatch."""
+    if stock_scope is None and tool_call.name == "search_stock_news":
+        # A scheduled analysis has a server-resolved subject, but no chat turn.
+        from src.agent.news_evidence import get_current_news_evidence
+
+        evidence = get_current_news_evidence()
+        if evidence is not None:
+            stock_scope = evidence.search_scope
     guard_result, access = _resolve_tool_stock_access(
         tool_registry, tool_call.name, tool_call.arguments, stock_scope,
     )

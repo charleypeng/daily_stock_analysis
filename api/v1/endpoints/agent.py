@@ -9,13 +9,14 @@ import logging
 import uuid
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from api.deps import get_agent_chat_session_service
 from api.v1.schemas.system_config import AgentBackendStatusResponse
 from src.config import get_config
+from src.core.stock_execution_context import StockCancellationToken, set_current_stock_cancellation
 from src.services.agent_chat_session_service import AgentChatSessionService
 from src.services.agent_model_service import list_agent_model_deployments
 from src.storage import ChatSessionStateConflict
@@ -157,6 +158,7 @@ class SkillInfo(BaseModel):
     name: str
     description: str
     category: Optional[str] = None
+    revision: Optional[Dict[str, Any]] = None
 
 
 class LegacyStrategyInfo(BaseModel):
@@ -225,6 +227,7 @@ def _agent_status_response(payload: Dict[str, Any]) -> AgentBackendStatusRespons
 
 def _build_skills_response(config) -> SkillsResponse:
     from src.agent.factory import get_skill_manager
+    from src.agent.skills.base import Skill
     from src.agent.skills.defaults import get_primary_default_skill_id
 
     skill_manager = get_skill_manager(config)
@@ -246,6 +249,7 @@ def _build_skills_response(config) -> SkillsResponse:
             name=skill.display_name,
             description=skill.description,
             category=getattr(skill, "category", None) or None,
+            revision=skill.revision() if isinstance(skill, Skill) and skill.method_version else None,
         )
         for skill in available_skills
     ]
@@ -460,14 +464,33 @@ async def _run_research_in_background(
     context: Optional[Dict[str, Any]],
     *,
     timeout: int,
+    http_request: Optional[Request] = None,
 ):
     """Run deep research off the event loop with an internal overall timeout."""
-    return await asyncio.to_thread(
-        agent.research,
-        question,
-        context,
-        timeout_seconds=timeout,
-    )
+    # asyncio.to_thread copies the context but cannot stop its thread when
+    # the awaiting request is cancelled. Stop before the next model or tool.
+    cancellation = StockCancellationToken()
+    previous = set_current_stock_cancellation(cancellation)
+    worker = asyncio.create_task(asyncio.to_thread(agent.research, question, context, timeout_seconds=timeout))
+    # FastAPI has already consumed the complete JSON body. A normal POST,
+    # unlike a streaming response, does not monitor the next ASGI event.
+    disconnect = asyncio.create_task(http_request.receive()) if http_request is not None else None
+    try:
+        if disconnect is not None:
+            done, _ = await asyncio.wait((worker, disconnect), return_when=asyncio.FIRST_COMPLETED)
+            if disconnect in done and disconnect.result()["type"] == "http.disconnect":
+                raise HTTPException(status_code=499, detail="Client disconnected")
+        return await worker
+    finally:
+        set_current_stock_cancellation(previous)
+        if disconnect is not None:
+            disconnect.cancel()
+        if not worker.done() or worker.cancelled():
+            cancellation.request_cancel()
+            worker.cancel()
+            await asyncio.to_thread(cancellation.cancel)
+        if disconnect is not None:
+            await asyncio.gather(disconnect, worker, return_exceptions=True)
 
 
 # ============================================================
@@ -484,10 +507,11 @@ class ResearchResponse(BaseModel):
     sources: List[str] = Field(default_factory=list)
     token_usage: int = 0
     error: Optional[str] = None
+    trace_id: Optional[str] = Field(default=None, description="Server-generated ID for usage reconciliation")
 
 
 @router.post("/research", response_model=ResearchResponse)
-async def agent_research(request: ResearchRequest):
+async def agent_research(request: ResearchRequest, http_request: Request = None):
     """Run a deep-research query via the ResearchAgent.
 
     Similar to the ``/research`` bot command but exposed as a REST endpoint.
@@ -524,28 +548,32 @@ async def agent_research(request: ResearchRequest):
             question,
             context,
             timeout=research_timeout,
+            http_request=http_request,
         )
         if getattr(result, "timed_out", False):
-            logger.warning("Agent research API timed out: %s", result.error)
+            logger.warning("Agent research API timed out")
             return ResearchResponse(
                 success=False,
                 content="",
                 sources=[],
                 token_usage=result.total_tokens,
                 error=result.error or "Deep research timed out",
+                trace_id=getattr(result, "trace_id", None),
             )
 
         return ResearchResponse(
             success=result.success,
             content=result.report,
-            sources=[f"Sub-question {i+1}: {q}" for i, q in enumerate(result.sub_questions)],
+            sources=[f"Sub-question {i+1}: {q}" for i, q in enumerate(result.sub_questions)] if result.success else [],
             token_usage=result.total_tokens,
             error=result.error if not result.success else None,
+            trace_id=getattr(result, "trace_id", None),
         )
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error("Agent research API failed: %s", e)
-        logger.exception("Agent research error details:")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Agent research API failed (%s)", type(e).__name__)
+        raise HTTPException(status_code=500, detail="Deep research failed") from None
 
 
 @router.post("/chat/stream")

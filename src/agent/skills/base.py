@@ -10,6 +10,7 @@ Users can write custom skills by creating a YAML file — no Python code needed.
 The built-in YAML files still live under ``strategies/`` for compatibility.
 """
 
+import hashlib
 import logging
 import os
 import re
@@ -23,6 +24,18 @@ logger = logging.getLogger(__name__)
 
 # Built-in skill YAML directory (project_root/strategies/ kept for compatibility)
 _BUILTIN_SKILLS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "strategies"
+
+
+DEFAULT_SKILL_TOOL_NAMES: tuple[str, ...] = (
+    "get_daily_history",
+    "analyze_trend",
+    "get_realtime_quote",
+    "calculate_quant_factors",
+    "get_chip_distribution",
+    "get_stock_info",
+    "get_sector_rankings",
+    "search_stock_news",
+)
 
 
 @dataclass
@@ -79,9 +92,114 @@ class Skill:
     execution_context: str = "inline"
     subagent_type: str = ""
     preferred_model: str = ""
+    method_version: str = ""
+    markets: tuple[str, ...] = ()
+    content_digest: str = ""
+
+    def revision(self) -> dict:
+        """Store provenance from the loaded file, never a local path or the skill text."""
+        if not self.method_version:
+            return {}
+        return {
+            "name": self.name, "version": self.method_version, "markets": list(self.markets),
+            "source": "builtin" if self.source == "builtin" else "local", "sha256": self.content_digest,
+        }
+
+    def version_label(self) -> str:
+        if not self.method_version:
+            return ""
+        return f" [{self.name}@{self.method_version} · {', '.join(self.markets)}]"
 
 
-_FRONTMATTER_RE = re.compile(r"^---\s*\r?\n(.*?)\r?\n---\s*\r?\n?(.*)$", re.DOTALL)
+def _load_skill_metadata(text: str):
+    """Keep legacy YAML behavior, but never allow two definitions of a reviewed field."""
+    import yaml
+
+    loader = yaml.SafeLoader(text)
+    try:
+        node = loader.get_single_node()
+        if node is None:
+            return None
+        data = loader.construct_document(node)
+        # SafeLoader expands mapping merges and collapses duplicate keys.
+        # Compare the expanded top-level pairs with the constructed mapping.
+        if isinstance(data, dict) and "method_version" in data and len(node.value) != len(data):
+            raise ValueError("Duplicate field in versioned research method")
+        return data
+    finally:
+        loader.dispose()
+
+
+def _method_fields(data: dict, raw: bytes, *, markdown: bool = False) -> dict:
+    """Versioned research methods are data-only and explicitly restrict their tools."""
+    if "method_version" not in data:
+        return {}
+    if markdown and "instructions" in data:
+        raise ValueError("Versioned Markdown instructions belong in the document body")
+    if data.keys() - {
+        "name", "title", "display_name", "description", "instructions", "method_version", "markets",
+        "required_tools", "category", "core_rules", "aliases", "default_priority", "market_regimes",
+    }:
+        raise ValueError("Unsupported field in versioned research method")
+    name = data.get("name")
+    version = data["method_version"]
+    markets = data.get("markets")
+    tools = data.get("required_tools")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
+        raise ValueError("Invalid research method name")
+    if not isinstance(version, str) or not re.fullmatch(r"\d{1,6}\.\d{1,6}\.\d{1,6}", version, re.ASCII):
+        raise ValueError("Invalid research method version")
+    if (not isinstance(markets, list) or not markets
+            or not all(m in ("cn", "hk", "us", "jp", "kr", "tw", "au") for m in markets)):
+        raise ValueError("Research method requires explicit markets")
+    if not isinstance(tools, list) or not tools or not all(tool in DEFAULT_SKILL_TOOL_NAMES for tool in tools):
+        raise ValueError("Research method requires approved read tools")
+    if any(not isinstance(data[k], str) or not data[k].strip()
+           for k in ("instructions", "title", "display_name", "description", "category") if k in data):
+        raise ValueError("Research method labels and instructions must be text")
+    for field_name in ("aliases", "market_regimes"):
+        labels = data.get(field_name, [])
+        if not isinstance(labels, list) or not all(isinstance(s, str) and s.strip() for s in labels):
+            raise ValueError("Research method aliases and market regimes must be lists of text")
+    rules = data.get("core_rules", [])
+    if not isinstance(rules, list) or not all(type(n) is int and 1 <= n <= 7 for n in rules):
+        raise ValueError("Research method core rules must be a list of rule numbers")
+    if "default_priority" in data and type(data["default_priority"]) is not int:
+        raise ValueError("Research method priority must be an integer")
+    return {
+        "method_version": version, "markets": tuple(dict.fromkeys(markets)),
+        "content_digest": hashlib.sha256(raw).hexdigest(),
+    }
+
+
+def skill_revisions(manager, extra_ids=()) -> list[dict]:
+    if not isinstance(manager, SkillManager):
+        return []
+    return [
+        skill.revision() for skill in manager.list_skills()
+        if skill.method_version and (skill.enabled or skill.name in extra_ids)
+    ]
+
+
+def restrict_method_tools(registry, manager):
+    """Limit versioned requests without mutating any shared tool registry."""
+    if not isinstance(manager, SkillManager):
+        return registry
+    selected = manager.list_active_skills()
+    if not any(s.method_version for s in selected):
+        return registry
+    from src.agent.tools.registry import ToolRegistry
+
+    filtered = ToolRegistry(category_timeout_map=registry.category_timeout_map)
+    allowed = set().union(*(s.required_tools or DEFAULT_SKILL_TOOL_NAMES for s in selected))
+    for name in DEFAULT_SKILL_TOOL_NAMES:
+        tool = registry.get(name)
+        if name in allowed and tool is not None and tool.policy.read_only is True:
+            filtered.register(tool)
+    return filtered
+
+
+_FRONTMATTER_RE = re.compile(r"^---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)(.*)$", re.DOTALL)
 
 
 def _coerce_string_list(value: object) -> List[str]:
@@ -118,14 +236,15 @@ def _coerce_int(value: object, default: int = 100) -> int:
 
 
 def _parse_skill_frontmatter(raw_text: str) -> tuple[Dict[str, object], str]:
-    import yaml
-
+    raw_text = raw_text.lstrip()
     match = _FRONTMATTER_RE.match(raw_text)
     if not match:
+        if raw_text.startswith("---") and "method_version" in raw_text:
+            raise ValueError("Malformed versioned skill frontmatter")
         return {}, raw_text.strip()
 
     metadata_raw, body = match.groups()
-    metadata = yaml.safe_load(metadata_raw) or {}
+    metadata = _load_skill_metadata(metadata_raw) or {}
     if not isinstance(metadata, dict):
         raise ValueError("Skill frontmatter must be a YAML mapping")
     return metadata, body.strip()
@@ -155,14 +274,12 @@ def load_skill_from_yaml(filepath: Union[str, Path]) -> Skill:
         ValueError: If required fields are missing or the file is invalid.
         FileNotFoundError: If the file does not exist.
     """
-    import yaml  # lazy import — only needed when loading skill YAML
-
     filepath = Path(filepath)
     if not filepath.exists():
         raise FileNotFoundError(f"Skill file not found: {filepath}")
 
-    with open(filepath, "r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    raw = filepath.read_bytes()
+    data = _load_skill_metadata(raw.decode("utf-8"))
 
     if not isinstance(data, dict):
         raise ValueError(f"Invalid skill file (expected YAML mapping): {filepath}")
@@ -201,6 +318,7 @@ def load_skill_from_yaml(filepath: Union[str, Path]) -> Skill:
         execution_context=str(data.get("context", "inline")).strip() or "inline",
         subagent_type=str(data.get("agent", "")).strip(),
         preferred_model=str(data.get("model", "")).strip(),
+        **_method_fields(data, raw),
     )
 
 
@@ -210,7 +328,8 @@ def load_skill_from_markdown(filepath: Union[str, Path]) -> Skill:
     if not filepath.exists():
         raise FileNotFoundError(f"Skill file not found: {filepath}")
 
-    raw_text = filepath.read_text(encoding="utf-8")
+    raw = filepath.read_bytes()
+    raw_text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     metadata, instructions = _parse_skill_frontmatter(raw_text)
     if not instructions:
         raise ValueError(f"Skill file {filepath.name} missing markdown instructions")
@@ -270,6 +389,7 @@ def load_skill_from_markdown(filepath: Union[str, Path]) -> Skill:
         execution_context=str(metadata.get("context", "inline")).strip() or "inline",
         subagent_type=str(metadata.get("agent", "")).strip(),
         preferred_model=str(metadata.get("model", "")).strip(),
+        **_method_fields(metadata, raw, markdown=True),
     )
 
 
@@ -301,7 +421,8 @@ def load_skills_from_directory(directory: Union[str, Path]) -> List[Skill]:
             skills.append(skill)
             logger.debug(f"Loaded skill from YAML: {skill.name} ({filepath.name})")
         except Exception as e:
-            logger.warning(f"Failed to load skill from {filepath.name}: {e}")
+            # YAML exceptions can include entire lines from private instructions.
+            logger.warning("Failed to load skill from %s (%s)", filepath.name, type(e).__name__)
 
     for filepath in markdown_files:
         try:
@@ -309,7 +430,7 @@ def load_skills_from_directory(directory: Union[str, Path]) -> List[Skill]:
             skills.append(skill)
             logger.debug(f"Loaded skill bundle: {skill.name} ({filepath})")
         except Exception as e:
-            logger.warning(f"Failed to load skill bundle from {filepath}: {e}")
+            logger.warning("Failed to load skill bundle from %s (%s)", filepath.name, type(e).__name__)
 
     return skills
 
@@ -482,6 +603,7 @@ class SkillManager:
                 support_ref = ""
                 if skill.bundle_dir and skill.entrypoint.endswith("SKILL.md"):
                     support_ref = "（bundle）" if lang == "zh" else " (bundle)"
+                support_ref += skill.version_label()
                 if lang == "zh":
                     rules_ref = ""
                     if skill.core_rules:

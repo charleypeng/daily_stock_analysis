@@ -1248,7 +1248,8 @@ def _reconcile_news_history(
     if count and stage == "opinion_in_prompt":
         return _component("news", label, "ok", f"找到 {count} 条新闻，相关分析结果已提供给生成结论的 AI", details)
     if count and stage == "summaries_in_prompt":
-        return _component("news", label, "ok", f"找到 {count} 条新闻，已将筛选后的摘要直接交给生成结论的 AI 分析", details)
+        material = "标题或摘要" if raw.get("news_citations") else "摘要"
+        return _component("news", label, "ok", f"找到 {count} 条新闻，已将筛选后的{material}直接交给生成结论的 AI 分析", details)
     if count and stage == "tool_results":
         return _component("news", label, "ok", f"找到 {count} 条新闻，搜索结果已返回给发起搜索的 AI", details)
     if count and stage == "no_opinion_in_prompt":

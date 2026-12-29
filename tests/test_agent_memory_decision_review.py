@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -13,6 +13,7 @@ from src.agent.agents.base_agent import BaseAgent
 from src.agent.memory import AgentMemory, AnalysisMemoryEntry, DecisionSignalReview
 from src.agent.protocols import AgentContext
 from src.agent.tools.registry import ToolRegistry
+from src.analysis_memory_prompt import analysis_memory_window
 from src.config import Config
 from src.services.decision_signal_outcome_service import DecisionSignalOutcomeService
 from src.storage import (
@@ -110,6 +111,31 @@ def _make_agent(memory: AgentMemory) -> _DummyAgent:
 def test_get_decision_signal_review_disabled_returns_none() -> None:
     memory = AgentMemory(enabled=False)
     assert memory.get_decision_signal_review("600519") is None
+
+
+def test_analysis_cutoff_excludes_late_signals_revised_outcomes_and_later_feedback(isolated_db):
+    _seed_hit_outcomes(isolated_db, count=2)
+    _seed_missed_signal_with_feedback(isolated_db, index=2, reason_code="late_news")
+    cutoff = datetime(2024, 6, 1, 13)
+    with isolated_db.session_scope() as session:
+        signals = session.query(DecisionSignalRecord).order_by(DecisionSignalRecord.id).all()
+        outcomes = session.query(DecisionSignalOutcomeRecord).order_by(DecisionSignalOutcomeRecord.id).all()
+        feedback = session.query(DecisionSignalFeedbackRecord).one()
+        for row in [*signals, *outcomes, feedback]:
+            row.created_at = row.updated_at = cutoff
+        signals[0].created_at = signals[0].updated_at = cutoff + timedelta(seconds=1)
+        outcomes[1].updated_at = cutoff + timedelta(seconds=1)
+        feedback.updated_at = cutoff + timedelta(seconds=1)
+    memory = AgentMemory(enabled=True)
+    with analysis_memory_window(cutoff.replace(tzinfo=timezone.utc), None):
+        review = memory.get_decision_signal_review("600519")
+        assert review.sample_size == 1 and review.completed == 1
+        assert review.common_miss_reasons == []
+        assert not memory._summary_available({"computed_at": (cutoff + timedelta(seconds=1)).isoformat() + "Z"})
+        assert not memory._summary_available({})
+        assert memory._summary_available({"computed_at": cutoff.isoformat() + "Z"})
+    present = memory.get_decision_signal_review("600519")
+    assert present.sample_size == 3 and present.common_miss_reasons == ["late_news"]
 
 
 def test_get_decision_signal_review_maps_service_payload(isolated_db) -> None:

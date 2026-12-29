@@ -12,6 +12,7 @@ import math
 import os
 import re
 import secrets
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence
@@ -228,17 +229,22 @@ def has_provider_usage_payload(usage: Mapping[str, Any] | None) -> bool:
         return False
 
     for key in _PROVIDER_USAGE_SIGNAL_TOKEN_KEYS:
-        if key in usage and _usage_value_is_nonzero(usage.get(key)):
+        if key in usage and _usage_count_is_nonzero(usage.get(key)):
             return True
 
     return _provider_usage_json_has_count_signal(usage.get("provider_usage_json"))
 
 
 def should_persist_usage_telemetry(usage: Mapping[str, Any] | None) -> bool:
-    """Return whether usage should be persisted as provider telemetry."""
+    """A gateway may confirm a route or a charge without a token breakdown."""
     if not usage:
         return False
-    return has_provider_usage_payload(usage) or usage.get("cache_observation") == "invalid_provider_usage"
+    return (
+        has_provider_usage_payload(usage)
+        or bool(usage.get("gateway_model") or usage.get("gateway_route_id"))
+        or reported_usd(usage.get("reported_cost_usd")) is not None
+        or usage.get("cache_observation") == "invalid_provider_usage"
+    )
 
 
 def _provider_usage_json_has_count_signal(provider_usage_json: Any) -> bool:
@@ -273,6 +279,13 @@ def _provider_usage_json_has_count_signal(provider_usage_json: Any) -> bool:
     return False
 
 
+def reported_usd(value: Any) -> Optional[float]:
+    """Keep only explicit numeric USD charges. Missing pricing stays unknown."""
+    if type(value) in (int, float) and 0 <= value <= sys.float_info.max:
+        return float(value)
+    return None
+
+
 def normalize_litellm_usage(
     usage_obj: Any,
     *,
@@ -280,7 +293,10 @@ def normalize_litellm_usage(
     provider: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Normalize provider usage without changing request or response behavior."""
+    from src.llm.native_types import NativeUsage
+
     usage = _to_plain(usage_obj)
+    invalid_token_usage = isinstance(usage_obj, NativeUsage) and usage_obj.invalid_counts
     provider_name = _infer_provider(model, provider)
     raw_json = _safe_provider_usage_json(usage)
     observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -315,10 +331,15 @@ def normalize_litellm_usage(
         "tokenizer_version": None,
     }
 
-    if not usage:
+    if isinstance(usage_obj, NativeUsage):
+        result.update(usage_obj.receipt)
+    if not usage and not invalid_token_usage:
         return result
 
-    invalid_token_usage = _has_invalid_usage_count_values(usage)
+    cost = reported_usd(usage.get("cost_usd"))
+    if cost is not None:
+        result["reported_cost_usd"] = cost
+    invalid_token_usage = invalid_token_usage or _has_invalid_usage_count_values(usage)
 
     prompt_tokens = _first_int(
         usage,
@@ -411,8 +432,11 @@ def normalize_litellm_usage(
             cache_field_observed = True
             capability = "supported"
 
-    if total_tokens is None and prompt_tokens is not None and completion_tokens is not None:
-        total_tokens = prompt_tokens + completion_tokens
+    if total_tokens is None and (prompt_tokens is not None or completion_tokens is not None):
+        # Some gateways only meter one side. Count the known lower bound
+        # without fabricating the missing side in the provider's breakdown.
+        total_tokens = parse_usage_count((prompt_tokens or 0) + (completion_tokens or 0))
+        invalid_token_usage = invalid_token_usage or total_tokens is None
 
     result["provider_reported_prompt_tokens"] = prompt_tokens
     result["provider_reported_cached_tokens"] = cache_read
@@ -863,13 +887,8 @@ def _plain_value(value: Any) -> Any:
     return str(value)
 
 
-def _usage_value_is_nonzero(value: Any) -> bool:
-    parsed = _as_non_negative_int(value)
-    return parsed is not None and parsed != 0
-
-
 def _usage_count_is_nonzero(value: Any) -> bool:
-    parsed = _as_non_negative_int(value)
+    parsed = parse_usage_count(value)
     return parsed is not None and parsed != 0
 
 
@@ -930,7 +949,7 @@ def _sanitize_raw_usage_detail(value: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def _sanitize_raw_usage_count(value: Any) -> Any:
-    parsed = _as_non_negative_int(value)
+    parsed = parse_usage_count(value)
     return parsed if parsed is not None else _DROP_RAW_USAGE_VALUE
 
 
@@ -1015,7 +1034,7 @@ def _is_native_openai_model(model: str) -> bool:
 def _first_int(mapping: Mapping[str, Any], *keys: str) -> Optional[int]:
     for key in keys:
         value = mapping.get(key)
-        parsed = _as_non_negative_int(value)
+        parsed = parse_usage_count(value)
         if parsed is not None:
             return parsed
     return None
@@ -1027,34 +1046,29 @@ def _nested_int(mapping: Mapping[str, Any], path: Iterable[str]) -> Optional[int
         if not isinstance(current, Mapping):
             return None
         current = current.get(key)
-    return _as_non_negative_int(current)
+    return parse_usage_count(current)
 
 
-def _as_non_negative_int(value: Any) -> Optional[int]:
-    if value is None:
+def parse_usage_count(value: Any) -> Optional[int]:
+    """Match per-call SQL INTEGER columns and leave room for SQLite SUM."""
+    if value is None or isinstance(value, bool):
         return None
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if value >= 0 else None
     if isinstance(value, float):
-        if value < 0 or not value.is_integer():
+        if not value.is_integer():
             return None
-        return int(value)
-    if isinstance(value, str):
+        value = int(value)
+    elif isinstance(value, str):
         text = value.strip()
-        if not text:
+        if not re.fullmatch(r"\d{1,19}", text):
             return None
-        if not re.fullmatch(r"\d+", text):
-            return None
-        return int(text)
-    return None
+        value = int(text)
+    return value if isinstance(value, int) and 0 <= value < 2**31 else None
 
 
 def _is_invalid_usage_count_value(value: Any) -> bool:
     if value is None:
         return False
-    return _as_non_negative_int(value) is None
+    return parse_usage_count(value) is None
 
 
 def _has_invalid_usage_count_values(usage: Mapping[str, Any]) -> bool:

@@ -47,6 +47,7 @@ from src.report_language import (
     normalize_report_language,
 )
 from src.services.history_service import HistoryService, MarkdownReportGenerationError
+from src.services.news_citations import stored_news_citations
 from src.services.analysis_service import asset_type_from_canonical_code
 from src.services.report_builder_service import extract_strategy_consensus
 from src.schemas.decision_action import build_action_fields
@@ -740,6 +741,9 @@ def get_history_detail(
         )
         details = ReportDetails(
             news_content=result.get("news_content"),
+            news_citations=stored_news_citations(
+                raw_result, result.get("storage_stock_code") or result.get("stock_code"),
+            ) or None,
             empty_news_disclosure=result.get("empty_news_disclosure"),
             raw_result=sanitize_candlestick_payload(result.get("raw_result")),
             context_snapshot=sanitize_candlestick_payload(api_context_snapshot),

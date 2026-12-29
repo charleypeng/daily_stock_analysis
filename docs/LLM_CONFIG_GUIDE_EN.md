@@ -65,6 +65,29 @@ LITELLM_FALLBACK_MODELS=openai/claude-sonnet-4-6
 - **Custom headers**: pass gateway/tenant headers via `LLM_<CHANNEL>_EXTRA_HEADERS={"X-Tenant":"demo"}`.
 - **Priority rule**: `YAML > LLM_CHANNELS > single-provider keys`. When `LLM_CHANNELS` is set, standalone keys such as `OPENAI_API_KEY` or `DEEPSEEK_API_KEY` are ignored.
 
+### Optional Magpie gateway and independent fallback
+
+In Settings → AI Models, add a custom OpenAI-compatible channel, select Chat Completions, then list models and test the connection using a server-reachable `/v1` endpoint. Replace the sample model and group with IDs from the [Magpie catalog](https://usemagpie.ai/docs/integrate). Use distinct endpoints, route names and credentials for the gateway and direct provider. Supply `LLM_CUSTOM_API_KEY` and `LLM_SECONDARY_API_KEY` separately. A valid YAML model list takes priority over channels, followed by single-provider keys.
+
+```env
+LLM_CHANNELS=custom,secondary
+LLM_CUSTOM_PROTOCOL=openai
+LLM_CUSTOM_BASE_URL=https://gateway.example.org/v1
+LLM_CUSTOM_MODELS=provider/model,group/id
+LLM_SECONDARY_PROTOCOL=openai
+LLM_SECONDARY_BASE_URL=https://direct.example.org/v1
+LLM_SECONDARY_MODELS=backup
+LITELLM_MODEL=openai/provider/model
+AGENT_LITELLM_MODEL=openai/group/id
+LITELLM_FALLBACK_MODELS=openai/backup
+```
+
+Save `provider/model` and `group/id` as channel IDs. Select routes with an outer `openai/` prefix. For a literal catalog ID of `openai/foo`, enter `openai/openai/foo` manually. Agent SSE delivers progress, tool events and the final answer across model turns. An interrupted report stream stops once progress has been emitted. Once the Agent submits a write, even if the tool times out, it sends subsequent requests in that run only to the deployment that requested the write. It disables automatic retries and stops if that deployment is unavailable. Other endpoints or keys under the same alias do not receive the result.
+
+A separate origin can take over on throttling, disconnect or timeout. Origins are compared by scheme, host and port. Different paths on the same origin count as one source. For independent origins, both primary and backup routes cap attempts at the number of available deployments within the original retry limit. A single-deployment route gets one attempt on throttling, including streaming requests. Switching to a non-streaming request does not retry a throttled route. With a caller deadline, each route reserves half the remaining time for a later independent route. The last route can use all time left.
+
+Bridge containers resolve loopback inside the container. Prefer a private service name or protected HTTPS endpoint. On Linux, check the host gateway, bind address and firewall. To disable, select the direct model for analysis and Agent, clear the fallback list, remove the gateway channel and credentials, reload and retest. Update YAML routes too if configured.
+
 ### Native Cloud Providers (Azure / Cohere / Vertex AI / Amazon Bedrock)
 
 - **Azure OpenAI / Azure AI Foundry** (zero extra deps; supports classic deployments, `/openai/v1`, Foundry `/models`, `api-key`, and Entra `AZURE_AD_TOKEN`):

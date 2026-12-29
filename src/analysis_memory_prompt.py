@@ -11,12 +11,35 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, List, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime, timezone
+from typing import Any, Iterator, List, Optional
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_DAYS = 30
 DEFAULT_LIMIT = 3
+
+# Set only by the daily pipeline. Chat payloads cannot supply the cutoff or
+# remove the current-query exclusion in a fallback role.
+_MEMORY_WINDOW: ContextVar[tuple[Optional[datetime], Optional[str]]] = ContextVar(
+    "analysis_memory_window", default=(None, None)
+)
+
+
+@contextmanager
+def analysis_memory_window(as_of: datetime, exclude_query_id: Optional[str]) -> Iterator[None]:
+    token = _MEMORY_WINDOW.set((as_of, exclude_query_id))
+    try:
+        yield
+    finally:
+        _MEMORY_WINDOW.reset(token)
+
+
+def current_memory_window() -> tuple[Optional[datetime], Optional[str]]:
+    return _MEMORY_WINDOW.get()
+
 
 _STOCK_ACTIONS = frozenset({"buy", "add", "hold", "reduce", "sell", "watch", "avoid", "alert"})
 _INDEX_FORM_RE = re.compile(
@@ -35,7 +58,11 @@ def _fmt_price(value: Any) -> Optional[str]:
     return f"{number:.6f}".rstrip("0").rstrip(".")
 
 
-def _structured_advice(record: Any) -> Optional[str]:
+def valid_memory_action(value: Any) -> bool:
+    return isinstance(value, str) and value in _STOCK_ACTIONS
+
+
+def structured_advice(record: Any) -> Optional[str]:
     """Return only a whitelisted action enum from stored JSON, never model prose."""
     raw = getattr(record, "raw_result", None)
     if isinstance(raw, str) and raw:
@@ -47,7 +74,7 @@ def _structured_advice(record: Any) -> Optional[str]:
         return None
     for key in ("action", "decision_type"):
         value = str(raw.get(key) or "").strip().lower()
-        if key == "action" and value in _STOCK_ACTIONS:
+        if key == "action" and valid_memory_action(value):
             return value
         if key == "decision_type" and value in {"buy", "hold", "sell"}:
             return value
@@ -61,7 +88,7 @@ def _record_line(record: Any, language: str) -> str:
     score = getattr(record, "sentiment_score", None)
     if score is not None:
         parts.append(f"score={score}")
-    advice = _structured_advice(record)
+    advice = structured_advice(record)
     if advice:
         parts.append(f"advice={advice}")
     for label, attr in (("buy", "ideal_buy"), ("stop", "stop_loss"), ("target", "take_profit")):
@@ -132,6 +159,10 @@ def build_analysis_memory_section(
     limit: int = DEFAULT_LIMIT,
     report_language: str = "zh",
     exclude_query_id: Optional[str] = None,
+    as_of: Optional[datetime] = None,
+    config: Any = None,
+    portfolio_context: Optional[dict] = None,
+    magpie_only: bool = False,
 ) -> str:
     """Return a prompt section with recent structured analyses, or "" when unavailable."""
     if not code:
@@ -145,18 +176,34 @@ def build_analysis_memory_section(
             from src.storage import get_db
 
             db = get_db()
+        cutoff = as_of if as_of is not None else datetime.now(timezone.utc)
         records = list(
             db.get_analysis_history(
                 code=candidates,
                 days=days,
                 limit=limit,
                 exclude_query_id=exclude_query_id,
+                as_of=cutoff,
             )
         )
-        if not records:
-            return ""
-        lines = [_record_line(record, language) for record in records]
-        return _section_text(lines, len(lines), days, language)
+        lines = [] if magpie_only else [_record_line(record, language) for record in records]
+        section = _section_text(lines, len(lines), days, language) if lines else ""
     except Exception as exc:
-        logger.debug("[AnalysisMemory] skipped due to history lookup error: %s", exc)
+        logger.debug("[AnalysisMemory] history lookup skipped (%s)", type(exc).__name__)
         return ""
+    project = getattr(config, "magpie_memory_project", "")
+    if isinstance(project, str) and project:
+        from src.services.magpie_memory import recall_hints
+
+        hints = recall_hints(
+            db, config, code, candidates=candidates, records=records, as_of=cutoff, days=days,
+            exclude_query_id=exclude_query_id, portfolio_context=portfolio_context,
+        )
+        if hints:
+            heading = {
+                "zh": "Magpie 研究记忆（仅作背景，请以本次数据为准，不复述个人交易）",
+                "en": "Magpie memory (background only, use current data and omit personal trades from the report)",
+                "ko": "Magpie 기억 (참고용으로만 사용하고 개인 거래 내역은 보고서에서 제외하세요)",
+            }[language]
+            section += "\n\n## " + heading + "\n- " + "\n- ".join(hints) + "\n"
+    return section

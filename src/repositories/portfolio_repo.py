@@ -25,6 +25,7 @@ from src.storage import (
     PortfolioPositionLot,
     PortfolioTrade,
     StockDaily,
+    sync_magpie_after_commit,
 )
 
 logger = logging.getLogger(__name__)
@@ -205,6 +206,7 @@ class PortfolioRepository:
             yield session
             session.flush()
             self._finish_ledger_mutation_in_session(session, pre_state)
+            changes = session.info.pop("magpie_position_changes", ())
             session.commit()
         except OperationalError as exc:
             session.rollback()
@@ -216,6 +218,16 @@ class PortfolioRepository:
             raise
         finally:
             session.close()
+        if changes:
+            sync_magpie_after_commit(self.db, changes=changes)
+
+    @staticmethod
+    def _position_changed(session, row, *, new_trade=False):
+        event_date = row.trade_date if isinstance(row, PortfolioTrade) else row.effective_date
+        if event_date <= date.today():
+            session.info.setdefault("magpie_position_changes", []).append((
+                row.account_id, row.symbol, row.market, row.currency, row.id if new_trade else None, event_date,
+            ))
 
     def add_trade(
         self,
@@ -424,6 +436,7 @@ class PortfolioRepository:
                 dedup_hash=dedup_hash,
             ) from exc
         session.refresh(row)
+        self._position_changed(session, row, new_trade=True)
         return row
 
     def add_cash_ledger_in_session(
@@ -490,6 +503,7 @@ class PortfolioRepository:
         )
         session.flush()
         session.refresh(row)
+        self._position_changed(session, row)
         return row
 
     def delete_trade_in_session(self, *, session: Any, trade_id: int) -> bool:
@@ -503,6 +517,7 @@ class PortfolioRepository:
             account_id=int(row.account_id),
             from_date=row.trade_date,
         )
+        self._position_changed(session, row)
         session.delete(row)
         session.flush()
         return True
@@ -533,6 +548,7 @@ class PortfolioRepository:
             account_id=int(row.account_id),
             from_date=row.effective_date,
         )
+        self._position_changed(session, row)
         session.delete(row)
         session.flush()
         return True

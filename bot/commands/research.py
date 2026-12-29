@@ -131,7 +131,7 @@ class ResearchCommand(BotCommand):
             )
 
             research_timeout = getattr(config, "agent_deep_research_timeout", 180)
-            logger.info("[ResearchCommand] Starting deep research (timeout=%ds): %s", research_timeout, question[:100])
+            logger.info("[ResearchCommand] Starting deep research (timeout=%ds)", research_timeout)
             t0 = time.time()
             result = agent.research(
                 question,
@@ -171,5 +171,5 @@ class ResearchCommand(BotCommand):
                 )
 
         except Exception as exc:
-            logger.error("[ResearchCommand] Error: %s", exc, exc_info=True)
-            return BotResponse.text_response(f"❌ Research failed: {exc}")
+            logger.error("[ResearchCommand] Error (%s)", type(exc).__name__)
+            return BotResponse.text_response("❌ Research failed.")

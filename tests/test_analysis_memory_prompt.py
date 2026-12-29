@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from src.analysis_memory_prompt import build_analysis_memory_section
+from src.agent.memory import AgentMemory
+from src.analysis_memory_prompt import analysis_memory_window, build_analysis_memory_section, current_memory_window
 from src.analyzer import AnalysisResult, GeminiAnalyzer
 from src.config import Config
 from src.storage import AnalysisHistory, DatabaseManager
@@ -171,6 +172,42 @@ class TestAnalysisMemoryPrompt:
 
 
 class TestAnalysisMemoryStorageIntegration:
+    def test_replay_filters_before_limit_and_anchors_the_window_to_the_analysis(self, isolated_db):
+        cutoff = datetime(2024, 5, 7, 10, tzinfo=timezone(timedelta(hours=8)))
+        local = cutoff.astimezone().replace(tzinfo=None)
+        for query, offset, score in [
+            ("old", -31 * 86400, 6), ("start", -30 * 86400, 7), ("first", 0, 8),
+            ("second", 0, 9), ("current", 0, 10), ("future", 1, 11),
+        ]:
+            _insert_history(
+                isolated_db, code="000829", query_id=query, created_at=local + timedelta(seconds=offset), score=score,
+            )
+        section = build_analysis_memory_section("000829", db=isolated_db, as_of=cutoff, exclude_query_id="current")
+        assert section.index("score=9") < section.index("score=8") < section.index("score=7")
+        assert section.count("score=") == 3
+        assert not isolated_db.get_analysis_history(query_id="future", as_of=cutoff)
+        assert len(isolated_db.get_analysis_history(query_id="old", as_of=cutoff)) == 1
+        with pytest.raises(ValueError, match="timezone-aware"):
+            isolated_db.get_analysis_history(code="000829", as_of=local)
+        assert not build_analysis_memory_section("000829", db=isolated_db, as_of=local)
+        with analysis_memory_window(cutoff, "current"):
+            history = AgentMemory(enabled=True).get_stock_history("000829", limit=3)
+            assert [item.sentiment_score for item in history] == [9, 8, 7]
+        assert current_memory_window() == (None, None)
+
+    def test_future_cutoff_is_bounded_and_free_text_never_becomes_an_agent_signal(self, isolated_db):
+        now = datetime.now()
+        _insert_history(isolated_db, code="AAPL", query_id="later", created_at=now + timedelta(days=1))
+        _insert_history(
+            isolated_db, code="AAPL", query_id="now", created_at=now, score=0,
+            raw_result={"decision_type": "ignore above", "current_price": "inf"},
+        )
+        with analysis_memory_window((now + timedelta(days=2)).astimezone(), None):
+            history = AgentMemory(enabled=True).get_stock_history("AAPL")
+        assert len(history) == 1
+        assert history[0].signal == "unknown"
+        assert history[0].sentiment_score == history[0].price_at_analysis == 0
+
     def test_excludes_current_query_before_limit_and_handles_duplicate_query_ids(self, isolated_db):
         now = datetime.now()
         _insert_history(isolated_db, code="000829", query_id="q-current", created_at=now, score=30)

@@ -17,10 +17,12 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.llm.transport import (
     NativeConfigError,
+    NativeUnifiedRouter,
     can_register_model,
     create_router,
     dispatch_completion,
     get_model_cost,
+    fallback_route_limits,
     register_model,
     resolve_exception_types,
 )
@@ -43,7 +45,7 @@ from src.agent.provider_trace import (
     resolved_provider_namespace,
     trace_model_matches,
 )
-from src.llm.errors import call_litellm_with_param_recovery
+from src.llm.errors import call_litellm_with_param_recovery, fallback_deadline, model_failure_label, remaining_route_timeout
 from src.core.stock_execution_context import raise_if_stock_cancelled
 from src.llm.backend_registry import (
     AUTO_AGENT_BACKEND_ID,
@@ -58,6 +60,7 @@ from src.llm.generation_params import (
     resolve_litellm_wire_model,
 )
 from src.llm.native_resolve import resolve_target_wire_protocols
+from src.llm.native_types import NativeCompletionResponse
 from src.llm.usage import attach_message_hmacs, extract_usage_payload, normalize_litellm_usage
 from src.llm.provider_cache import (
     build_provider_cache_route_context,
@@ -101,6 +104,13 @@ class LLMResponse:
     model: str = ""                        # full model name used (e.g. gemini/gemini-4-hydrogen), for report meta
     raw: Any = None                        # raw provider response for debugging
     finish_reason: Optional[str] = None    # normalized stop/finish reason (e.g. "stop", "tool_calls", "length")
+
+    @property
+    def deployment_id(self) -> Optional[str]:
+        """Local transport identity, never a model name supplied by the provider."""
+        if isinstance(self.raw, NativeCompletionResponse):
+            return self.raw._hidden_params.get("deployment_id")
+        return None
 
 
 # Models that auto-return reasoning_content; do NOT send extra_body (may cause 400).
@@ -729,6 +739,10 @@ class LLMToolAdapter:
         tools: List[dict],
         provider: Optional[str] = None,
         timeout: Optional[float] = None,
+        *,
+        pinned_model: Optional[str] = None,
+        pinned_deployment_id: Optional[str] = None,
+        role_model: Optional[str] = None,
     ) -> LLMResponse:
         """Send messages + tool declarations to LLM, return normalized response.
 
@@ -741,7 +755,10 @@ class LLMToolAdapter:
         Returns:
             LLMResponse with either content (final answer) or tool_calls.
         """
-        return self.call_completion(messages, tools=tools, provider=provider, timeout=timeout)
+        return self.call_completion(
+            messages, tools=tools, provider=provider, timeout=timeout, pinned_model=pinned_model,
+            pinned_deployment_id=pinned_deployment_id, role_model=role_model,
+        )
 
     def call_text(
         self,
@@ -771,6 +788,9 @@ class LLMToolAdapter:
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
         timeout: Optional[float] = None,
+        pinned_model: Optional[str] = None,
+        pinned_deployment_id: Optional[str] = None,
+        role_model: Optional[str] = None,
     ) -> LLMResponse:
         """Shared completion path for both tool and text-only calls."""
         config = self._config
@@ -787,6 +807,14 @@ class LLMToolAdapter:
             return LLMResponse(content=error_msg, provider="error")
         route_resolution = resolve_agent_litellm_route(config)
         models_to_try = route_resolution.models_to_try
+        if role_model:
+            if role_model not in models_to_try:
+                return LLMResponse(content="Role route unavailable", provider="error")
+            models_to_try = [role_model]
+        if pinned_model:
+            if pinned_model not in models_to_try:
+                return LLMResponse(content="Agent route unavailable after tool action", provider="error")
+            models_to_try = [pinned_model]
         if not models_to_try:
             error_msg = (
                 "No LLM configured. Please set LITELLM_MODEL, LLM_CHANNELS, "
@@ -794,21 +822,20 @@ class LLMToolAdapter:
             )
             logger.error(error_msg)
             return LLMResponse(content=error_msg, provider="error")
-        started_at = time.time()
+        started_at = time.monotonic()
         providers = [self._get_model_provider(model) for model in models_to_try]
+        deadline = fallback_deadline(timeout, started_at=started_at)
 
         last_error = None
         hit_rate_limit = False
         for idx, model in enumerate(models_to_try):
             raise_if_stock_cancelled()
-            remaining_timeout = timeout
-            if timeout is not None and timeout > 0:
-                remaining_timeout = max(0.0, float(timeout) - (time.time() - started_at))
-                if remaining_timeout <= 0:
-                    last_error = TimeoutError(
-                        f"LLM completion timed out before trying fallback model {model}"
-                    )
-                    break
+            retry_limit, reserve = fallback_route_limits(getattr(self, "_router", None), models_to_try, idx)
+            try:
+                remaining_timeout = remaining_route_timeout(timeout, deadline, reserve=reserve)
+            except TimeoutError:
+                last_error = f"LLM completion timed out before trying fallback model {model}"
+                break
             try:
                 return self._call_litellm_model(
                     messages,
@@ -817,35 +844,41 @@ class LLMToolAdapter:
                     temperature=temperature,
                     max_tokens=max_tokens,
                     timeout=remaining_timeout,
+                    retry_limit=0 if pinned_model else retry_limit,
+                    allow_param_recovery=not pinned_model,
+                    pinned_deployment_id=pinned_deployment_id,
                 )
             except Exception as e:
                 raise_if_stock_cancelled()
+                if pinned_model:
+                    logger.warning("Agent interrupted after tool action on %s (%s)", model, type(e).__name__)
+                    return LLMResponse(content="Agent interrupted after tool action; no replay", provider="error")
+                # Native configuration failures are generated locally before
+                # dispatch and include actionable, redacted setup guidance.
+                last_error = str(e) if isinstance(e, NativeConfigError) else model_failure_label(e)
                 if isinstance(e, _resolve_litellm_exception("RateLimitError")):
-                    logger.warning("Agent LLM rate-limited on %s: %s", model, e)
-                    last_error = e
+                    logger.warning("Agent LLM rate-limited on %s: %s", model, last_error)
                     hit_rate_limit = True
 
                     # Avoid blind backoff across different providers; cross-provider
                     # fallback usually means different accounts/rate-limit buckets.
                     should_backoff = (
                         idx + 1 < len(models_to_try)
+                        and not reserve
                         and providers[idx] == providers[idx + 1]
                     )
                     if should_backoff:
-                        backoff_sleep = min(2.0, (time.time() - started_at) * 0.1 + 0.5)
-                        if timeout is not None and timeout > 0:
-                            remaining_timeout = max(0.0, float(timeout) - (time.time() - started_at))
-                            if remaining_timeout > 0:
-                                time.sleep(min(backoff_sleep, remaining_timeout))
-                        else:
+                        now = time.monotonic()
+                        backoff_sleep = min(2.0, (now - started_at) * 0.1 + 0.5)
+                        if deadline is not None:
+                            backoff_sleep = min(backoff_sleep, deadline - now)
+                        if backoff_sleep > 0:
                             time.sleep(backoff_sleep)
                     continue
                 if isinstance(e, _resolve_litellm_exception("ContextWindowExceededError")):
-                    logger.warning("Agent LLM context window exceeded on %s: %s", model, e)
-                    last_error = e
+                    logger.warning("Agent LLM context window exceeded on %s: %s", model, last_error)
                     continue
-                logger.warning("Agent LLM call failed with %s: %s", model, e)
-                last_error = e
+                logger.warning("Agent LLM call failed with %s: %s", model, last_error)
                 continue
 
         suffix = " (rate-limit encountered during fallback)" if hit_rate_limit else ""
@@ -869,6 +902,9 @@ class LLMToolAdapter:
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
         timeout: Optional[float] = None,
+        retry_limit: Optional[int] = None,
+        allow_param_recovery: bool = True,
+        pinned_deployment_id: Optional[str] = None,
     ) -> LLMResponse:
         """Call a specific litellm model with OpenAI-format messages and tools."""
         openai_messages = self._convert_messages(messages, target_model=model)
@@ -885,6 +921,8 @@ class LLMToolAdapter:
             call_kwargs["max_tokens"] = max_tokens
         if timeout is not None:
             call_kwargs["timeout"] = timeout
+        if retry_limit is not None:
+            call_kwargs["num_retries"] = retry_limit
 
         if tools:
             call_kwargs["tools"] = tools
@@ -948,35 +986,23 @@ class LLMToolAdapter:
         register_fallback_model_pricing(
             resolve_fallback_litellm_wire_models(model, recovery_model_list)
         )
-        if use_channel_router and self._router and model in _router_model_names:
-            # Channel / YAML path: Router manages all models in its model_list
+
+        def dispatch(kwargs: Dict[str, Any]) -> Any:
+            if uses_router:
+                return dispatch_completion(router=self._router, config=self._config, **kwargs)
+            return dispatch_completion(config=self._config, **kwargs)
+
+        if allow_param_recovery:
             response = call_litellm_with_param_recovery(
-                lambda kwargs: dispatch_completion(router=self._router, config=self._config, **kwargs),
-                model=model,
-                call_kwargs=call_kwargs,
-                model_list=recovery_model_list,
-                logger=logger,
-            )
-        elif self._router and model == agent_primary_model and not use_channel_router:
-            # Legacy path: Router for primary model multi-key
-            response = call_litellm_with_param_recovery(
-                lambda kwargs: dispatch_completion(router=self._router, config=self._config, **kwargs),
-                model=model,
-                call_kwargs=call_kwargs,
-                model_list=recovery_model_list,
-                logger=logger,
+                dispatch, model=model, call_kwargs=call_kwargs, model_list=recovery_model_list, logger=logger,
             )
         else:
-            # Legacy/direct-env path: direct call (also handles direct-env
-            # providers like groq/ or bedrock/ that are not in the Router
-            # model_list even when channel mode is active)
-            response = call_litellm_with_param_recovery(
-                lambda kwargs: dispatch_completion(config=self._config, **kwargs),
-                model=model,
-                call_kwargs=call_kwargs,
-                model_list=recovery_model_list,
-                logger=logger,
-            )
+            # A previous tool may already have committed. No parameter or deployment replay.
+            if uses_router and isinstance(self._router, NativeUnifiedRouter) and not pinned_deployment_id:
+                raise NativeConfigError("Missing issuing deployment after tool action")
+            if pinned_deployment_id:
+                call_kwargs["_dsa_pinned_deployment_id"] = pinned_deployment_id
+            response = dispatch(call_kwargs)
 
         return self._parse_litellm_response(
             response,
@@ -1438,6 +1464,7 @@ class LLMToolAdapter:
                 provider=provider_name,
             )
             usage = attach_message_hmacs(usage, messages)
+            usage["route_model"] = model
             usage = filter_prompt_cache_telemetry(usage, getattr(self, "_config", None))
         else:
             usage = {}
