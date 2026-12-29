@@ -568,27 +568,19 @@ CLAUDE_CODE_CLI_PRESET = LocalCliPreset(
     ),
 )
 
+_OPENCODE_RUN_ARGS = ("run", "--standalone", "--format", "json", "--title", "DSA", "--archived")
 OPENCODE_CLI_PRESET = LocalCliPreset(
     preset_id=OPENCODE_CLI_BACKEND_ID,
     executable="opencode",
     argv=(
-        "--pure",
-        "run",
-        "--format",
-        "json",
+        *_OPENCODE_RUN_ARGS,
         _OPENCODE_STATIC_INSTRUCTION,
         "--file",
         _PROMPT_FILE_PLACEHOLDER,
     ),
     display_name="OpenCode CLI",
     extractor=lambda result: _extract_opencode_json_events(result),
-    contract_args=(
-        "--pure",
-        "run",
-        "--format",
-        "json",
-        "--file",
-    ),
+    contract_args=(*_OPENCODE_RUN_ARGS, "--file"),
     prompt_transport="file",
 )
 
@@ -613,6 +605,11 @@ def effective_local_cli_concurrency(config: Any) -> int:
     backend_limit = min(backend_limit, MAX_GENERATION_BACKEND_MAX_CONCURRENCY)
     local_limit = min(local_limit, MAX_LOCAL_CLI_BACKEND_MAX_CONCURRENCY)
     return max(1, min(local_limit, backend_limit))
+
+
+def effective_local_cli_timeout(config: Any) -> int:
+    configured = getattr(config, "generation_backend_timeout_seconds", None)
+    return min(_positive_int(configured, DEFAULT_LOCAL_CLI_TIMEOUT_SECONDS), MAX_LOCAL_CLI_TIMEOUT_SECONDS)
 
 
 def build_local_cli_env(source: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
@@ -2104,15 +2101,10 @@ class LocalCliGenerationBackend(GenerationBackend):
         stream_progress_callback: Optional[Callable[[int], None]] = None,
         response_validator: Optional[Callable[[str], None]] = None,
         audit_context: Optional[Dict[str, Any]] = None,
+        deadline_monotonic: Optional[float] = None,
     ) -> GenerationResult:
         executable, argv, executable_summary = self._resolve_command()
-        timeout_seconds = min(
-            _positive_int(
-                getattr(self._config, "generation_backend_timeout_seconds", None),
-                DEFAULT_LOCAL_CLI_TIMEOUT_SECONDS,
-            ),
-            MAX_LOCAL_CLI_TIMEOUT_SECONDS,
-        )
+        timeout_seconds = effective_local_cli_timeout(self._config)
         max_output_bytes = min(
             _positive_int(
                 getattr(self._config, "generation_backend_max_output_bytes", None),
@@ -2143,7 +2135,9 @@ class LocalCliGenerationBackend(GenerationBackend):
         final_output_bytes = 0
         last_message_path: Optional[Path] = None
 
-        with _local_cli_concurrency_slot(concurrency_limit):
+        queue_start = time.monotonic()
+        with _local_cli_concurrency_slot(concurrency_limit, deadline_monotonic, self.backend_id):
+            diagnostics["queue_ms"] = round((time.monotonic() - queue_start) * 1000)
             self._emit_progress(stream_progress_callback, 0)
             try:
                 with tempfile.TemporaryDirectory(prefix="dsa-local-cli-") as cwd:
@@ -2207,6 +2201,11 @@ class LocalCliGenerationBackend(GenerationBackend):
                             **_popen_session_kwargs(),
                         )
                         cancel_token = get_current_stock_cancellation()
+                        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                            raise self._error(
+                                GenerationErrorCode.TIMEOUT, stage="execution", retryable=False,
+                                fallbackable=False, details={"reason": "deadline_before_launch"},
+                            )
                         if cancel_token is not None:
                             process = cancel_token.start_with_cleanup(
                                 start_process, partial(self._terminate_process_group, force=True)
@@ -2215,9 +2214,14 @@ class LocalCliGenerationBackend(GenerationBackend):
                             process = start_process()
                         self._emit_progress(stream_progress_callback, 1)
                         deadline = time.monotonic() + timeout_seconds
+                        if deadline_monotonic is not None:
+                            deadline = min(deadline, deadline_monotonic)
                         while True:
                             if cancel_token is not None and cancel_token.is_cancelled():
                                 cancel_token.cancel()
+                                raise CancelledError()
+                            if cancel_token is not None and cancel_token.is_worker_cancelled():
+                                self._terminate_process_group(process, force=True)
                                 raise CancelledError()
                             stdout_handle.flush()
                             stderr_handle.flush()
@@ -2261,7 +2265,7 @@ class LocalCliGenerationBackend(GenerationBackend):
                                         "timeout_seconds": timeout_seconds,
                                     },
                                 )
-                            time.sleep(_PROCESS_POLL_INTERVAL_SECONDS)
+                            time.sleep(max(0, min(_PROCESS_POLL_INTERVAL_SECONDS, deadline - time.monotonic())))
 
                     try:
                         stdio_output_bytes = _combined_path_size_required(stdout_path, stderr_path)
@@ -2624,7 +2628,7 @@ class LocalCliGenerationBackend(GenerationBackend):
         if not model:
             return ""
         unsafe = _first_unsafe_token([model])
-        if unsafe or any(ch.isspace() for ch in model) or "$" in model:
+        if unsafe or model.startswith("-") or any(ch.isspace() or not ch.isprintable() for ch in model) or "$" in model:
             raise self._error(
                 GenerationErrorCode.UNSAFE_CONFIG,
                 stage="configuration",
@@ -2648,6 +2652,9 @@ class LocalCliGenerationBackend(GenerationBackend):
         diagnostics["opencode_child_env_hardened"] = True
         diagnostics["opencode_provider_credentials_managed_by_dsa"] = False
         return {
+            "XDG_CONFIG_HOME": str(cwd / "config"),
+            "XDG_STATE_HOME": str(cwd / "state"),
+            "OPENCODE_DB": str(cwd / "session.db"),
             "OPENCODE_DISABLE_DEFAULT_PLUGINS": "true",
             "OPENCODE_DISABLE_CLAUDE_CODE": "true",
             "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "true",
@@ -2667,6 +2674,7 @@ class LocalCliGenerationBackend(GenerationBackend):
         diagnostics["opencode_model_override"] = bool(self._get_opencode_cli_model())
         config = {
             "$schema": "https://opencode.ai/config.json",
+            "permission": {"*": "deny"},
             "share": "disabled",
             "autoupdate": False,
             "snapshot": False,
@@ -2732,7 +2740,9 @@ class LocalCliGenerationBackend(GenerationBackend):
         ):
             code = GenerationErrorCode.UNKNOWN_BACKEND_ERROR
             reason = "cli_result_error"
-        elif "login" in combined or "authentication" in combined or "not authenticated" in combined:
+        elif any(marker in combined for marker in (
+            "login", "authentication", "not authenticated", "not logged in", "missing_credential", "no api key",
+        )):
             code = GenerationErrorCode.LOGIN_REQUIRED
             reason = "login_required"
         elif "approval" in combined or "approve" in combined or "permission" in combined:
@@ -2855,18 +2865,25 @@ class LocalCliGenerationBackend(GenerationBackend):
 
 
 @contextmanager
-def _local_cli_concurrency_slot(limit: int):
+def _local_cli_concurrency_slot(limit: int, deadline: Optional[float] = None, backend_id: str = "local_cli"):
     global _CONCURRENCY_ACTIVE
     normalized_limit = max(1, int(limit or 1))
     token = get_current_stock_cancellation()
     with _CONCURRENCY_CONDITION:
-        if token is None:
-            _CONCURRENCY_CONDITION.wait_for(lambda: _CONCURRENCY_ACTIVE < normalized_limit)
-        else:
-            while _CONCURRENCY_ACTIVE >= normalized_limit and not token.is_cancelled():
-                _CONCURRENCY_CONDITION.wait(timeout=0.05)
-            if token.is_cancelled():
+        while True:
+            if token is not None and token.is_worker_cancelled():
                 raise CancelledError("Stock analysis cancelled")
+            remaining = deadline - time.monotonic() if deadline is not None else None
+            if remaining is not None and remaining <= 0:
+                raise GenerationError(
+                    error_code=GenerationErrorCode.TIMEOUT, stage="queue", retryable=False,
+                    fallbackable=False, backend=backend_id, details={"reason": "queue_timeout"},
+                )
+            if _CONCURRENCY_ACTIVE < normalized_limit:
+                break
+            if token is not None:
+                remaining = min(0.05, remaining) if remaining is not None else 0.05
+            _CONCURRENCY_CONDITION.wait(timeout=remaining)
         _CONCURRENCY_ACTIVE += 1
     try:
         yield

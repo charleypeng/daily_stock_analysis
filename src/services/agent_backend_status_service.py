@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from src.agent.agent_backend import resolve_agent_backend_id
+from src.llm.backend_registry import EXTERNAL_AGENT_NAMES
 from src.config import Config, parse_env_bool, parse_env_int
 from src.services.generation_backend_status_service import GenerationBackendStatusService
 
@@ -30,7 +31,17 @@ def evaluate_agent_backend_config(config: Config) -> Dict[str, Any]:
             "error_code": "agent_mode_disabled",
             "message": "Agent mode is disabled",
         }
-    if selected == "litellm" and not config.is_agent_available():
+    if selected in EXTERNAL_AGENT_NAMES:
+        from src.agent.external_cli import ExternalAgentCli
+        error = ExternalAgentCli(config, selected).get_config_error()
+        if error:
+            return {
+                "backend": selected,
+                "available": False,
+                "error_code": error.error_code.value,
+                "message": error.message,
+            }
+    elif selected == "litellm" and not config.is_agent_available():
         return {
             "backend": selected,
             "available": False,
@@ -79,7 +90,7 @@ class AgentBackendStatusService:
         return {
             "backend": backend,
             "available": available,
-            "experimental": False,
+            "experimental": backend in EXTERNAL_AGENT_NAMES,
             "version": version,
             "error_code": error_code,
             "message": message,

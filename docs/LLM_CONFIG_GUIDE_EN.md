@@ -255,8 +255,10 @@ GENERATION_FALLBACK_BACKEND=litellm         # blank locally disables fallback; i
 GENERATION_BACKEND_TIMEOUT_SECONDS=300
 GENERATION_BACKEND_MAX_OUTPUT_BYTES=1048576
 LOCAL_CLI_BACKEND_MAX_CONCURRENCY=1
-AGENT_BACKEND=auto                          # Ask-Stock Agent supports auto | litellm only (CLIs are generation-only)
+AGENT_BACKEND=auto                          # auto | litellm | codex_cli | dsh_cli | claude_code_cli | opencode_cli
 ```
+
+For Chat and agent-based analysis, choose `AGENT_BACKEND` independently. See [external agents, login and role assignment](full-guide_EN.md#external-agents-in-chat). DSA dispatches read-only tools. dsh uses its dedicated `~/.dsh/.env` credential.
 
 > Local CLI backends are not offline models, and Docker / GitHub-hosted runners do not include your local CLI login state. DSA enforces a minimal subprocess environment allowlist and strips provider credentials.
 

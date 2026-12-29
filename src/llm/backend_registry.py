@@ -12,7 +12,18 @@ LITELLM_BACKEND_ID = "litellm"
 CODEX_CLI_BACKEND_ID = "codex_cli"
 CLAUDE_CODE_CLI_BACKEND_ID = "claude_code_cli"
 OPENCODE_CLI_BACKEND_ID = "opencode_cli"
+DSH_CLI_BACKEND_ID = "dsh_cli"
 AUTO_AGENT_BACKEND_ID = "auto"
+
+# AGENT_BACKEND selects the DSA-owned loop. The legacy AGENT_GENERATION_BACKEND
+# below still refers to native function calling, never to an executable.
+EXTERNAL_AGENT_NAMES = {
+    CODEX_CLI_BACKEND_ID: "Codex",
+    DSH_CLI_BACKEND_ID: "DeepSeek Harness (dsh)",
+    CLAUDE_CODE_CLI_BACKEND_ID: "Claude Code",
+    OPENCODE_CLI_BACKEND_ID: "OpenCode",
+}
+AGENT_RUNTIME_BACKEND_IDS = (AUTO_AGENT_BACKEND_ID, LITELLM_BACKEND_ID, *EXTERNAL_AGENT_NAMES)
 
 LOCAL_CLI_GENERATION_BACKEND_IDS = frozenset({
     CODEX_CLI_BACKEND_ID,

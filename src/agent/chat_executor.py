@@ -118,7 +118,7 @@ class AgentChatExecutor:
             skill_instructions=self.skill_instructions,
             default_skill_policy=self.default_skill_policy,
             use_legacy_default_prompt=self.use_legacy_default_prompt,
-            include_provider_trace=True,
+            include_provider_trace=self.backend.backend_id == "litellm",
             strict_initial_stock_scope=False,
             skill_manager=self.skill_manager,
             **resolved_kwargs,
@@ -187,6 +187,7 @@ class AgentChatExecutor:
             usage=backend_result.usage,
         )
 
+        raise_if_stock_cancelled()
         if result.success:
             if turn.accepted_snapshot is not None:
                 assistant_message_id = conversation_manager.add_message(

@@ -181,7 +181,7 @@ class SystemConfigApiTestCase(unittest.TestCase):
         backend_schema = item_map["AGENT_BACKEND"]["schema"]
         self.assertEqual(
             backend_schema["validation"]["enum"],
-            ["auto", "litellm"],
+            ["auto", "litellm", "codex_cli", "dsh_cli", "claude_code_cli", "opencode_cli"],
         )
         generation_schema = item_map["GENERATION_BACKEND"]["schema"]
         self.assertIn("claude_code_cli", generation_schema["validation"]["enum"])

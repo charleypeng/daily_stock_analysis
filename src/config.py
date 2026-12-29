@@ -48,7 +48,9 @@ from src.notification_contracts import (
 )
 from src.services.stock_list_parser import split_stock_list
 from src.llm.backend_registry import (
+    AGENT_RUNTIME_BACKEND_IDS,
     AUTO_AGENT_BACKEND_ID,
+    EXTERNAL_AGENT_NAMES,
     GENERATION_ONLY_BACKEND_IDS,
     LOCAL_CLI_GENERATION_BACKEND_IDS,
     LITELLM_BACKEND_ID,
@@ -130,7 +132,7 @@ _FALLBACK_LITELLM_MODEL_PROVIDERS = _MANAGED_LITELLM_KEY_PROVIDERS | set(SUPPORT
 }
 _FALSEY_ENV_VALUES = {"0", "false", "no", "off"}
 PROMPT_CACHE_DIAGNOSTICS_LEVELS = {"off", "basic", "debug"}
-SUPPORTED_AGENT_BACKENDS = {"auto", "litellm"}
+SUPPORTED_AGENT_BACKENDS = frozenset(AGENT_RUNTIME_BACKEND_IDS)
 AGENT_BACKEND_REMOVED_MESSAGE = (
     "Codex App Server 问股后端已移除。请在 Agent 设置中主动改为默认执行方式，并配置所需模型来源。"
     "独立 Codex CLI 普通报告不受本项移除影响。"
@@ -1515,6 +1517,8 @@ class Config:
     agent_nl_routing: bool = False  # Enable natural language routing in bot dispatcher
     agent_arch: str = "single"     # Agent architecture: 'single' (legacy) or 'multi' (orchestrator)
     agent_role_policy: str = field(default="", repr=False)
+    # Request-local overrides only; never loaded from the environment or persisted.
+    agent_role_backends: Dict[str, str] = field(default_factory=dict, init=False, repr=False)
     agent_orchestrator_mode: str = "standard"  # Orchestrator mode: quick/standard/full/specialist
     agent_orchestrator_timeout_s: int = 600  # Cooperative timeout budget for the whole multi-agent pipeline
     agent_technical_agent_timeout_s: float = 0
@@ -3822,19 +3826,18 @@ class Config:
         still requires a non-Hermes Agent route. Hermes-only deployments cannot
         satisfy Agent tool roundtrip support; mixed routes are usable only via
         their non-Hermes deployments. ``AGENT_MODE=false`` remains an explicit
-        kill-switch. Explicit local CLI Agent backends are unavailable because
-        they are text generation backends, not Agent tool-calling runtimes.
+        kill-switch. Explicit external agents use the DSA tool bridge.
         """
+        if self._agent_mode_explicit and not self.agent_mode:
+            return False
+        selected = (self.agent_backend or "auto").strip().lower()
+        if selected in EXTERNAL_AGENT_NAMES:
+            from src.agent.external_cli import ExternalAgentCli
+            return ExternalAgentCli(self, selected).get_config_error() is None
         if (self.agent_generation_backend or AUTO_AGENT_BACKEND_ID).strip().lower() in GENERATION_ONLY_BACKEND_IDS:
             return False
-        # Phase 3 no longer lets AGENT_MODE=true bypass tool-route safety.
-        if self._agent_mode_explicit:
-            if not self.agent_mode:
-                return False
-            primary_model = get_effective_agent_primary_model(self)
-            origins = route_deployment_origins(self.llm_model_list, primary_model)
-            return not origins.is_hermes_only
-        # Auto-detect: Agent inherits global model when AGENT_LITELLM_MODEL is empty.
+        # An explicit opt-in is not a model route. A CLI-only installation must
+        # not advertise an unconfigured native backend as ready.
         primary_model = get_effective_agent_primary_model(self)
         if not primary_model:
             return False
@@ -4017,7 +4020,7 @@ class Config:
         elif agent_backend not in SUPPORTED_AGENT_BACKENDS:
             issues.append(ConfigIssue(
                 severity="error",
-                message=f"AGENT_BACKEND 当前支持 auto、litellm。已配置的值为：{agent_backend}。",
+                message=f"AGENT_BACKEND 当前支持 {'、'.join(AGENT_RUNTIME_BACKEND_IDS)}。已配置的值为：{agent_backend}。",
                 field="AGENT_BACKEND",
                 code="capability_unsupported",
             ))
@@ -4039,7 +4042,7 @@ class Config:
                 ),
                 field="LITELLM_MODEL",
             ))
-        if generation_backend == OPENCODE_CLI_BACKEND_ID:
+        if OPENCODE_CLI_BACKEND_ID in (generation_backend, agent_backend):
             opencode_model = (self.opencode_cli_model or "").strip()
             unsafe_model = bool(opencode_model) and (
                 any(ch.isspace() for ch in opencode_model)

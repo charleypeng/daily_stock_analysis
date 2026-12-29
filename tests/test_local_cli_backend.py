@@ -430,7 +430,7 @@ print(json.dumps({{"type": "step_finish", "reason": "stop"}}))
     opencode_config = json.loads(probe["config"])
 
     assert payload["sentiment_score"] == 66
-    assert argv[:4] == ["--pure", "run", "--format", "json"]
+    assert argv[:7] == ["run", "--standalone", "--format", "json", "--title", "DSA", "--archived"]
     assert "--model" not in argv
     assert "--file" in argv
     assert argv.index("--file") > argv.index("json")
@@ -537,7 +537,7 @@ print(json.dumps({{"type": "step_finish", "reason": "stop"}}))
     argv = json.loads(argv_path.read_text(encoding="utf-8"))
 
     assert json.loads(result.text)["sentiment_score"] == 67
-    assert argv[:6] == ["--pure", "run", "--format", "json", "--model", "provider/model"]
+    assert argv[:6] == ["run", "--standalone", "--format", "json", "--model", "provider/model"]
     assert argv.index("--file") > argv.index("provider/model")
 
 

@@ -16,6 +16,7 @@ from src.config import (
 )
 from src.llm.backend_registry import (
     AUTO_AGENT_BACKEND_ID,
+    EXTERNAL_AGENT_NAMES,
     GENERATION_ONLY_BACKEND_IDS,
     LITELLM_BACKEND_ID,
     resolve_agent_generation_backend_id,
@@ -260,8 +261,8 @@ def can_auto_enable_agent_for_config(
 
     - Explicit ``AGENT_MODE=false`` is an opt-out (skills stay prompt-only);
       blank/unset ``AGENT_MODE`` permits auto-enablement.
-    - Stock-analysis ``AGENT_GENERATION_BACKEND`` must resolve to ``litellm``
-      (independent of the chat-only ``AGENT_BACKEND`` setting).
+    - Explicit external Agents can use the DSA tool bridge without a model
+      graph. Otherwise ``AGENT_GENERATION_BACKEND`` must resolve to ``litellm``.
     - An Agent-safe LiteLLM route must exist, and at least one model in
       ``models_to_try`` must pass native route & auth-readiness checks
       (whether backed by Router deployments or direct provider credentials).
@@ -273,6 +274,11 @@ def can_auto_enable_agent_for_config(
     agent_mode_explicit = getattr(config, "_agent_mode_explicit", False)
     if agent_mode_explicit is True and not getattr(config, "agent_mode", False):
         return False
+
+    selected = str(getattr(config, "agent_backend", "") or "").strip().lower()
+    if selected in EXTERNAL_AGENT_NAMES:
+        from src.agent.external_cli import ExternalAgentCli
+        return ExternalAgentCli(config, selected).get_config_error() is None
 
     try:
         agent_generation_backend = resolve_agent_generation_backend_id(config)

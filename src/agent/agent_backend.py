@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""AgentBackend contract and the zero-regression LiteLLM wrapper."""
+"""Backend-neutral Agent contract for the DSA runner."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from src.config import AGENT_BACKEND_REMOVED_MESSAGE
+from src.llm.backend_registry import AGENT_RUNTIME_BACKEND_IDS, EXTERNAL_AGENT_NAMES
 from src.agent.llm_adapter import LLMToolAdapter
 from src.agent.runner import run_agent_loop
 from src.agent.stock_scope import StockScope
@@ -17,6 +18,8 @@ from src.agent.tools.registry import ToolRegistry
 AGENT_BACKEND_ERROR_CODES = frozenset(
     {
         "backend_removed",
+        "command_not_found",
+        "command_not_executable",
         "login_required",
         "capability_unsupported",
         "unsupported_agent_arch",
@@ -32,7 +35,7 @@ AGENT_BACKEND_ERROR_CODES = frozenset(
         "unknown_backend_error",
     }
 )
-AGENT_BACKEND_IDS = frozenset({"auto", "litellm"})
+AGENT_BACKEND_IDS = frozenset(AGENT_RUNTIME_BACKEND_IDS)
 
 
 class AgentBackendConfigError(ValueError):
@@ -94,13 +97,16 @@ class AgentBackend(ABC):
         """Run one Agent turn and return the normalized result."""
 
 
-class LiteLLMAgentBackend(AgentBackend):
-    """Thin wrapper around the existing DSA-owned ``run_agent_loop``."""
+class RunnerAgentBackend(AgentBackend):
+    """Run the same scoped tool loop with the selected adapter."""
 
     backend_id = "litellm"
     runtime_owns_loop = False
 
-    def __init__(self, tool_registry: ToolRegistry, llm_adapter: LLMToolAdapter) -> None:
+    def __init__(self, tool_registry: ToolRegistry, llm_adapter: LLMToolAdapter, *, backend_id: str = "litellm") -> None:
+        if backend_id != "litellm" and backend_id not in EXTERNAL_AGENT_NAMES:
+            raise AgentBackendConfigError("capability_unsupported", "Invalid Agent backend")
+        self.backend_id = backend_id
         self.tool_registry = tool_registry
         self.llm_adapter = llm_adapter
 
@@ -120,10 +126,10 @@ class LiteLLMAgentBackend(AgentBackend):
             stock_scope=request.stock_scope,
         )
         usage = {"total_tokens": loop_result.total_tokens} if loop_result.total_tokens > 0 else None
-        error_code = None
+        error_code = loop_result.error_code
         if not loop_result.success and "timed out" in str(loop_result.error or "").lower():
             error_code = "timeout"
-        elif not loop_result.success:
+        elif not loop_result.success and not error_code:
             error_code = "unknown_backend_error"
         return AgentRunResult(
             success=loop_result.success,
@@ -138,3 +144,7 @@ class LiteLLMAgentBackend(AgentBackend):
             messages=loop_result.messages,
             total_steps=loop_result.total_steps,
         )
+
+
+# Keep the public import used by integrations constructing a default backend.
+LiteLLMAgentBackend = RunnerAgentBackend

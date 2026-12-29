@@ -65,6 +65,7 @@ class AgentResult:
     # Optional whitelisted snapshots for multi-agent trajectory evaluation.
     # Single-agent callers continue to receive the historical empty list.
     stage_trajectories: List[Dict[str, Any]] = field(default_factory=list)
+    prefilled_reads: int = 0
 
 
 # ============================================================
@@ -1147,7 +1148,7 @@ class AgentExecutor:
             skill_instructions=self.skill_instructions,
             default_skill_policy=self.default_skill_policy,
             use_legacy_default_prompt=self.use_legacy_default_prompt,
-            include_provider_trace=True,
+            include_provider_trace=not isinstance(getattr(self.llm_adapter, "external_backend", None), str),
             db_manager=db,
             source_snapshot=snapshot,
             scope_resolution=scope_resolution,

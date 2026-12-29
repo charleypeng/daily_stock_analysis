@@ -727,12 +727,12 @@ def build_agent_chat_executor(config=None, skills: Optional[List[str]] = None):
         config = get_config()
 
     from src.agent.agent_backend import (
-        LiteLLMAgentBackend,
+        RunnerAgentBackend,
         resolve_agent_backend_id,
     )
     from src.agent.chat_executor import AgentChatExecutor
 
-    resolve_agent_backend_id(config)
+    backend_id = resolve_agent_backend_id(config)
     arch = str(getattr(config, "agent_arch", "single") or "single").strip().lower()
     if arch == "multi":
         return build_agent_executor(config, skills=skills)
@@ -747,7 +747,7 @@ def build_agent_chat_executor(config=None, skills: Optional[List[str]] = None):
     registry = restrict_method_tools(registry, prompt_state.skill_manager)
 
     context_llm_adapter = LLMToolAdapter(config)
-    backend = LiteLLMAgentBackend(registry, context_llm_adapter)
+    backend = RunnerAgentBackend(registry, context_llm_adapter, backend_id=backend_id)
 
     return AgentChatExecutor(
         backend=backend,

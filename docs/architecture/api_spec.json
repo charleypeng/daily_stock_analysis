@@ -14140,6 +14140,65 @@
             "type": "string",
             "title": "Message"
           },
+          "backend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "litellm",
+                  "codex_cli",
+                  "dsh_cli",
+                  "claude_code_cli",
+                  "opencode_cli"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backend"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "single",
+                  "quick",
+                  "standard",
+                  "full",
+                  "specialist"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "role_backends": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "litellm",
+                "codex_cli",
+                "dsh_cli",
+                "claude_code_cli",
+                "opencode_cli"
+              ]
+            },
+            "propertyNames": {
+              "enum": [
+                "technical",
+                "intel",
+                "risk",
+                "decision",
+                "specialist"
+              ]
+            },
+            "type": "object",
+            "title": "Role Backends"
+          },
           "session_id": {
             "anyOf": [
               {
@@ -14248,6 +14307,63 @@
             ],
             "title": "Error"
           },
+          "backend": {
+            "type": "string",
+            "title": "Backend"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "single",
+              "quick",
+              "standard",
+              "full",
+              "specialist"
+            ],
+            "title": "Mode"
+          },
+          "role_backends": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "litellm",
+                "codex_cli",
+                "dsh_cli",
+                "claude_code_cli",
+                "opencode_cli"
+              ]
+            },
+            "propertyNames": {
+              "enum": [
+                "technical",
+                "intel",
+                "risk",
+                "decision",
+                "specialist"
+              ]
+            },
+            "type": "object",
+            "title": "Role Backends"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "title": "Duration Ms"
+          },
+          "reused_reads": {
+            "type": "integer",
+            "title": "Reused Reads"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
           "active_stock_context": {
             "anyOf": [
               {
@@ -14275,6 +14391,10 @@
           "success",
           "content",
           "session_id",
+          "backend",
+          "mode",
+          "duration_ms",
+          "reused_reads",
           "active_stock_context",
           "session_state_version",
           "session_generation",

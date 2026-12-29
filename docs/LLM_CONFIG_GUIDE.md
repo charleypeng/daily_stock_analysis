@@ -253,8 +253,10 @@ GENERATION_FALLBACK_BACKEND=litellm         # 本地留空禁用 fallback；Acti
 GENERATION_BACKEND_TIMEOUT_SECONDS=300
 GENERATION_BACKEND_MAX_OUTPUT_BYTES=1048576
 LOCAL_CLI_BACKEND_MAX_CONCURRENCY=1
-AGENT_BACKEND=auto                          # 问股 Agent 仅支持 auto | litellm（CLI 后端不支持工具调用）
+AGENT_BACKEND=auto                          # auto | litellm | codex_cli | dsh_cli | claude_code_cli | opencode_cli
 ```
+
+问股和启用 Agent 的分析单独选择 `AGENT_BACKEND`。详见[外部 Agent、登录与角色分配](full-guide.md#在问股中使用外部-agent)。只读工具由 DSA 执行，dsh 单独使用服务账户 `~/.dsh/.env` 中的凭据。
 
 > 本地 CLI 后端并非离线模型，且 Docker / GitHub-hosted runner 不自带本机登录态；DSA 采用最小子进程环境白名单并拦截常见云/API 凭证透传。
 

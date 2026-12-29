@@ -36,6 +36,7 @@ from src.agent.news_evidence import (
 from src.agent.protocols import StageFailureReason
 from src.agent.stream_events import stream_event
 from src.agent.tools.registry import ToolRegistry
+from src.agent.tools.market_reads import current_market_reads
 from src.agent.tools.execution import (
     TOOL_CANCEL_EVENT,
     _PreparedToolCall,
@@ -130,6 +131,7 @@ class RunLoopResult:
     error: Optional[str] = None
     failure_reason: Optional[StageFailureReason] = None
     finish_reason: Optional[str] = None
+    error_code: Optional[str] = None
     # Raw messages list at the end of the loop (callers may want to persist)
     messages: List[Dict[str, Any]] = field(default_factory=list)
     # Bounded low-sensitivity tool failure facts (Issue #1655 P5)
@@ -520,7 +522,17 @@ def run_agent_loop(
         (mutated) messages list.
     """
     labels = thinking_labels or _THINKING_TOOL_LABELS
-    tool_decls = tool_registry.to_openai_tools()
+    external_backend = getattr(llm_adapter, "external_backend", None)
+    if isinstance(external_backend, str) and external_backend:
+        # CLI requests are limited to the role's declared read surface.
+        # The runner still checks each call against the current stock scope.
+        tool_decls = [
+            tool.to_openai_tool() for tool in tool_registry.list_tools()
+            if tool.policy.read_only is True and tool.policy.policy_status == "declared"
+            and not _is_side_effecting_tool(tool_registry, tool.name)
+        ]
+    else:
+        tool_decls = tool_registry.to_openai_tools()
 
     start_time = time.time()
     tool_calls_log: List[Dict[str, Any]] = []
@@ -845,7 +857,11 @@ def run_agent_loop(
                 provider=provider_used,
                 models_used=models_used,
                 error=final_content if is_error else None,
-                failure_reason=(StageFailureReason.STAGE_FAILURE if is_error else None),
+                error_code=getattr(response, "error_code", None) if is_error else None,
+                failure_reason=(
+                    StageFailureReason.TIMEOUT if is_error and getattr(response, "error_code", None) == "timeout"
+                    else StageFailureReason.STAGE_FAILURE if is_error else None
+                ),
                 finish_reason=finish_reason,
                 messages=messages,
             ))
@@ -1249,9 +1265,20 @@ def _execute_tools(
       independently constructed safe ``model_result_str`` for LLM history.
     """
 
+    reads = current_market_reads.get()
+
     def _exec_prepared(prepared: _PreparedToolCall) -> _ToolExecutionObservation:
         raise_if_stock_cancelled()
-        return _execute_prepared_tool_call(prepared)
+        if reads is not None:
+            previous = reads.acquire(prepared)
+            if previous is not None:
+                return previous
+        try:
+            return _execute_prepared_tool_call(prepared)
+        except BaseException:
+            if reads is not None:
+                reads.finish(prepared)
+            raise
 
     def _emit_tool_done_and_record(
         tc_item,
@@ -1280,6 +1307,7 @@ def _execute_tools(
                 success=success,
                 duration=dur,
                 summary=summary,
+                cached=True if cached else None,
             ))
         log_entry = {
             "step": step, "tool": tc_item.name, "arguments": tc_item.arguments,
@@ -1319,6 +1347,8 @@ def _execute_tools(
         suppressed_model_str: Optional[str] = None,
     ) -> Tuple[str, str, bool]:
         """Commit one accepted outcome on the coordinator thread."""
+        if reads is not None:
+            reads.finish(prepared, None if timed_out else obs)
         if suppressed_raw_str is not None:
             result_str = suppressed_raw_str
             model_result_str = suppressed_model_str or suppressed_raw_str
@@ -1744,6 +1774,8 @@ def _execute_tools(
             if not fut.done():
                 cancel_event.set()
                 timeout_triggered = True
+            if reads is not None:
+                reads.finish(futures[fut][2])
         if timeout_triggered:
             abandoned_tools.set()
         pool.shutdown(wait=not timeout_triggered, cancel_futures=True)

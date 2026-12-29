@@ -31,6 +31,7 @@ import math
 import re
 import time
 from contextvars import copy_context
+from copy import copy
 from dataclasses import dataclass, field
 from math import ceil
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
@@ -44,6 +45,8 @@ from src.agent.disagreement import (
     should_trigger_evidence_debate,
 )
 from src.agent.llm_adapter import LLMToolAdapter
+from src.llm.backend_registry import EXTERNAL_AGENT_NAMES
+from src.agent.tools.market_reads import market_read_scope
 from src.agent.role_policy import CallBudget, RoleRule, parse_role_policy
 from src.core.stock_execution_context import raise_if_stock_cancelled, stock_child_thread_pool
 from src.agent.protocols import (
@@ -228,6 +231,7 @@ class OrchestratorResult:
     provider: str = ""
     model: str = ""
     error: Optional[str] = None
+    error_code: Optional[str] = None
     stats: Optional[AgentRunStats] = None
     runtime_facts: Optional[AgentRuntimeFacts] = None
     stage_trajectories: List[Dict[str, Any]] = field(default_factory=list)
@@ -272,7 +276,27 @@ class AgentOrchestrator:
         self.skill_manager = skill_manager
         self.config = config
         self.role_policy = parse_role_policy(config)
+        overrides = getattr(config, "agent_role_backends", None)
+        self._role_backends = dict(overrides) if isinstance(overrides, dict) else {}
+        default = getattr(llm_adapter, "external_backend", None)
+        self._default_backend = default if isinstance(default, str) and default in EXTERNAL_AGENT_NAMES else "litellm"
+        self._adapters = {self._default_backend: llm_adapter}
+        for key in set(self._role_backends.values()) - {self._default_backend}:
+            if key != "litellm" and key not in EXTERNAL_AGENT_NAMES:
+                raise ValueError("Unknown Agent role backend")
+            scoped = copy(config)
+            scoped.agent_backend = key
+            self._adapters[key] = LLMToolAdapter(scoped)
+        self._uses_external_agents = any(key in EXTERNAL_AGENT_NAMES for key in self._adapters)
         self.strategy_engine = StrategyEngine()
+
+    def _stage_backend(self, name: str) -> str:
+        role = "specialist" if is_skill_agent_name(name) else name
+        return self._role_backends.get(role, self._default_backend)
+
+    def _event_backend(self, name: str) -> Optional[str]:
+        """Keep native-only callbacks compatible with pre-routing consumers."""
+        return self._stage_backend(name) if self._uses_external_agents else None
 
     def _get_timeout_seconds(self) -> int:
         """Return the pipeline timeout in seconds.
@@ -435,7 +459,9 @@ class AgentOrchestrator:
                 # Default or lowered — keep per-agent limit as ceiling.
                 agent.max_steps = min(agent.max_steps, self.max_steps)
         project = getattr(self.config, "magpie_memory_project", "")
-        if self.role_policy or (isinstance(project, str) and project):
+        if self._role_backends:
+            agent.llm_adapter = self._adapters[self._stage_backend(agent.agent_name)]
+        if self.role_policy or (isinstance(project, str) and project) or self._uses_external_agents:
             name = agent.agent_name
             rule = self.role_policy.roles.get(name) if self.role_policy else None
             # Private portfolio references belong to oversight and synthesis.
@@ -494,7 +520,12 @@ class AgentOrchestrator:
                     timeout_seconds = min(timeout_seconds, agent_limit)
                 else:
                     timeout_seconds = agent_limit
-        run_kwargs = {"progress_callback": progress_callback}
+
+        def emit(event):
+            progress_callback({**event, "stage": agent.agent_name, "backend": self._stage_backend(agent.agent_name)})
+
+        callback = emit if self._uses_external_agents and progress_callback else progress_callback
+        run_kwargs = {"progress_callback": callback}
         if (
             timeout_seconds is not None
             and timeout_seconds > 0
@@ -528,6 +559,8 @@ class AgentOrchestrator:
             provider=orch_result.provider,
             model=orch_result.model,
             error=orch_result.error,
+            error_code=orch_result.error_code,
+            backend=self._default_backend,
             stage_trajectories=orch_result.stage_trajectories,
             runtime_facts=orch_result.runtime_facts,
         )
@@ -601,6 +634,9 @@ class AgentOrchestrator:
         history_kwargs = {"db_manager": db, "source_snapshot": snapshot} if resolved_turn is None else {
             "db_manager": session_service.db, "source_snapshot": resolved_turn.snapshot,
         }
+        if self._uses_external_agents:
+            # Do not launch an external process before the user turn is accepted.
+            history_kwargs["allow_llm_compression"] = False
         history = build_visible_chat_history(session_id, self.llm_adapter, config, **history_kwargs)
         if history:
             ctx.meta["conversation_history"] = history
@@ -637,7 +673,8 @@ class AgentOrchestrator:
             progress_callback=progress_callback,
         )
 
-        # Persist assistant response
+        # Only a completed turn should produce an assistant history entry.
+        raise_if_stock_cancelled()
         report_language = normalize_report_language(turn.context.meta.get("report_language"))
         if turn.accepted_snapshot is not None:
             content = (
@@ -668,14 +705,19 @@ class AgentOrchestrator:
             provider=orch_result.provider,
             model=orch_result.model,
             error=orch_result.error,
+            error_code=orch_result.error_code,
+            backend=self._default_backend,
             stage_trajectories=orch_result.stage_trajectories,
             runtime_facts=orch_result.runtime_facts,
+            prefilled_reads=sum(stage.meta.get("prefilled_reads", 0)
+                                for stage in orch_result.stats.stage_results) if orch_result.stats else 0,
         )
 
     # -----------------------------------------------------------------
     # Pipeline execution
     # -----------------------------------------------------------------
 
+    @market_read_scope()
     def _execute_pipeline(
         self,
         ctx: AgentContext,
@@ -740,6 +782,7 @@ class AgentOrchestrator:
                     return OrchestratorResult(
                         success=False,
                         error=f"Stage '{tech_agent.agent_name}' failed: {tech_result.error}",
+                        error_code=tech_result.meta.get("error_code"),
                         stats=stats,
                         total_steps=stats.total_stages,
                         total_tokens=stats.total_tokens,
@@ -937,6 +980,7 @@ class AgentOrchestrator:
                 progress_callback(stream_event(
                     "stage_start",
                     stage=agent.agent_name,
+                    backend=self._event_backend(agent.agent_name),
                     message=f"Starting {agent.agent_name} analysis...",
                 ))
 
@@ -972,6 +1016,8 @@ class AgentOrchestrator:
                 progress_callback(stream_event(
                     "stage_done",
                     stage=agent.agent_name,
+                    backend=self._event_backend(agent.agent_name),
+                    error_code=result.meta.get("error_code"),
                     status=result.status.value,
                     duration=result.duration_s,
                 ))
@@ -991,6 +1037,7 @@ class AgentOrchestrator:
                     return OrchestratorResult(
                         success=False,
                         error=f"Stage '{agent.agent_name}' failed: {result.error}",
+                        error_code=result.meta.get("error_code"),
                         stats=stats,
                         total_steps=stats.total_stages,
                         total_tokens=stats.total_tokens,
@@ -1047,7 +1094,7 @@ class AgentOrchestrator:
         stats.models_used = list(dict.fromkeys(models_used))
 
         dashboard, content = self._resolve_final_output(ctx, parse_dashboard=parse_dashboard)
-        if self.role_policy and ctx.meta.get("degraded_stages"):
+        if (self.role_policy or self._uses_external_agents) and ctx.meta.get("degraded_stages"):
             language = normalize_report_language(ctx.meta.get("report_language"))
             missing = list(dict.fromkeys(
                 "skill" if is_skill_agent_name(entry["stage_name"]) else entry["stage_name"]
@@ -1135,22 +1182,14 @@ class AgentOrchestrator:
         self._skill_agent_names = set()
         resolved_skills = self._resolve_skill_instructions(ctx)
 
-        technical = self._build_base_agent(TechnicalAgent, skill_instructions=resolved_skills)
-        intel = self._build_base_agent(IntelAgent, skill_instructions=resolved_skills)
-        risk = self._build_base_agent(RiskAgent, skill_instructions=resolved_skills)
-        decision = self._build_base_agent(DecisionAgent, skill_instructions=resolved_skills)
-
-        if self.mode == "quick":
-            return [technical, decision]
-        elif self.mode == "standard":
-            return [technical, intel, decision]
-        elif self.mode == "full":
-            return [technical, intel, risk, decision]
-        elif self.mode == "specialist":
-            # The router needs discovery opinions before it can select specialists.
-            return [technical, intel, risk, decision]
-        else:
-            return [technical, intel, decision]
+        # Build only scheduled roles. Specialist selection still needs discovery opinions.
+        stages = [TechnicalAgent]
+        if self.mode != "quick":
+            stages.append(IntelAgent)
+        if self.mode in {"full", "specialist"}:
+            stages.append(RiskAgent)
+        stages.append(DecisionAgent)
+        return [self._build_base_agent(stage, skill_instructions=resolved_skills) for stage in stages]
 
     def _can_parallelize_discovery_pair(self, first_agent: Any, second_agent: Any) -> bool:
         """Enable parallel Wave-1 discovery only for real TechnicalAgent + IntelAgent pairs."""
@@ -1207,6 +1246,7 @@ class AgentOrchestrator:
                 progress_callback(stream_event(
                     "stage_start",
                     stage=agent.agent_name,
+                    backend=self._event_backend(agent.agent_name),
                     message=f"Starting {agent.agent_name} analysis...",
                 ))
 
@@ -1248,6 +1288,8 @@ class AgentOrchestrator:
                 progress_callback(stream_event(
                     "stage_done",
                     stage=res.stage_name,
+                    backend=self._event_backend(res.stage_name),
+                    error_code=res.meta.get("error_code"),
                     status=res.status.value,
                     duration=res.duration_s,
                 ))
@@ -1363,6 +1405,7 @@ class AgentOrchestrator:
                 progress_callback(stream_event(
                     "stage_start",
                     stage=agent.agent_name,
+                    backend=self._event_backend(agent.agent_name),
                     message=f"Starting {agent.agent_name} analysis...",
                 ))
 
@@ -1377,6 +1420,8 @@ class AgentOrchestrator:
                 progress_callback(stream_event(
                     "stage_done",
                     stage=result.stage_name,
+                    backend=self._event_backend(result.stage_name),
+                    error_code=result.meta.get("error_code"),
                     status=result.status.value,
                     duration=result.duration_s,
                 ))

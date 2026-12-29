@@ -49,6 +49,7 @@ from src.llm.errors import call_litellm_with_param_recovery, fallback_deadline, 
 from src.core.stock_execution_context import raise_if_stock_cancelled
 from src.llm.backend_registry import (
     AUTO_AGENT_BACKEND_ID,
+    EXTERNAL_AGENT_NAMES,
     GENERATION_ONLY_BACKEND_IDS,
     LITELLM_BACKEND_ID,
     resolve_agent_generation_backend_id,
@@ -104,6 +105,7 @@ class LLMResponse:
     model: str = ""                        # full model name used (e.g. gemini/gemini-4-hydrogen), for report meta
     raw: Any = None                        # raw provider response for debugging
     finish_reason: Optional[str] = None    # normalized stop/finish reason (e.g. "stop", "tool_calls", "length")
+    error_code: Optional[str] = None
 
     @property
     def deployment_id(self) -> Optional[str]:
@@ -490,6 +492,8 @@ class LLMToolAdapter:
     load balancing.
     """
 
+    _external_cli = None
+
     def __init__(self, config=None):
         config = config or get_config()
         self._config = config
@@ -500,6 +504,12 @@ class LLMToolAdapter:
         self._backend_error: Optional[GenerationError] = None
         self._generation_backend_id = ""
         self._route_resolution: AgentLiteLLMRouteResolution = AgentLiteLLMRouteResolution(False)
+        selected = str(getattr(config, "agent_backend", "") or "").strip().lower()
+        if selected in EXTERNAL_AGENT_NAMES:
+            from src.agent.external_cli import ExternalAgentCli
+            self._generation_backend_id = selected
+            self._external_cli = ExternalAgentCli(config, selected)
+            return
         self._register_custom_model_pricing()
         self._init_litellm()
 
@@ -715,8 +725,14 @@ class LLMToolAdapter:
         self._litellm_available = True
 
     @property
+    def external_backend(self) -> Optional[str]:
+        return self._external_cli.backend_id if self._external_cli is not None else None
+
+    @property
     def is_available(self) -> bool:
-        """True if litellm is configured and at least one API key is present."""
+        """Check the selected execution route without starting a process."""
+        if self._external_cli is not None:
+            return self._external_cli.get_config_error() is None
         if self._backend_error is not None:
             return False
         return self._router is not None or self._litellm_available
@@ -724,6 +740,8 @@ class LLMToolAdapter:
     @property
     def primary_provider(self) -> str:
         """Provider name extracted from litellm_model prefix."""
+        if self._external_cli is not None:
+            return self._external_cli.backend_id
         model = get_effective_agent_primary_model(self._config)
         if "/" in model:
             return model.split("/")[0]
@@ -794,6 +812,10 @@ class LLMToolAdapter:
     ) -> LLMResponse:
         """Shared completion path for both tool and text-only calls."""
         config = self._config
+        if self._external_cli is not None:
+            if role_model or (pinned_model and pinned_model != self._external_cli.backend_id):
+                return LLMResponse(provider="error", content="Agent route conflict", error_code="capability_unsupported")
+            return self._external_cli.complete(messages, tools, timeout)
         if self._backend_error is not None:
             detail_msg = ""
             if isinstance(self._backend_error.details, dict):

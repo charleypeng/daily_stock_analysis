@@ -15,6 +15,8 @@ import logging
 import math
 import time
 from abc import ABC, abstractmethod
+from concurrent.futures import CancelledError
+from dataclasses import replace
 from typing import Any, Callable, Dict, List, Optional
 
 from src.agent.llm_adapter import LLMToolAdapter
@@ -31,6 +33,7 @@ from src.agent.role_policy import CallBudget, RoleRule, role_context
 from src.agent.skills.defaults import extract_skill_id
 from src.agent.stock_scope import StockScope, sanitize_portfolio_context_for_llm
 from src.agent.tools.registry import ToolRegistry
+from src.agent.tools.market_reads import current_market_reads
 from src.market_phase_prompt import format_market_phase_prompt_section
 from src.market_structure_prompt import format_market_structure_prompt_section
 from src.report_language import normalize_report_language
@@ -134,6 +137,7 @@ class BaseAgent(ABC):
 
     # Subclass overrides
     agent_name: str = "base"
+    market_inputs: Optional[Dict[str, str]] = None
     tool_names: Optional[List[str]] = None  # None → all tools available
     max_steps: int = 6
 
@@ -252,6 +256,11 @@ class BaseAgent(ABC):
         try:
             prompt_ctx = role_context(ctx, self.agent_name, self.role_rule) if self.role_rule else ctx
             registry = self._filtered_registry()
+            inputs = self.market_inputs or {}
+            reads = current_market_reads.get()
+            reused = reads.prompt_inputs(registry, prompt_ctx, inputs) if reads and inputs else {}
+            if reused:
+                prompt_ctx = replace(prompt_ctx, data={**prompt_ctx.data, **reused})
             messages = self._build_messages(prompt_ctx)
             # The decision prompt is assembled above, after all parallel opinions
             # have been joined. Attribute other stages' tool calls independently.
@@ -301,7 +310,14 @@ class BaseAgent(ABC):
             result.total_steps = getattr(loop_result, "total_steps", 0)
             result.meta["raw_text"] = loop_result.content
             result.meta["models_used"] = loop_result.models_used
+            if isinstance(getattr(loop_result, "error_code", None), str):
+                result.meta["error_code"] = loop_result.error_code
             result.meta["tool_calls_log"] = loop_result.tool_calls_log
+            if reused:
+                requested = {call.get("tool") for call in loop_result.tool_calls_log}
+                result.meta["prefilled_reads"] = sum(
+                    field in reused and name not in requested for name, field in inputs.items()
+                )
             stage_tool_failures = tuple(
                 item
                 for item in (getattr(loop_result, "tool_failures", ()) or ())
@@ -338,6 +354,10 @@ class BaseAgent(ABC):
 
             result.status = StageStatus.COMPLETED
 
+        except CancelledError:
+            # A user stop must propagate across the discovery workers. Turning
+            # it into a failed stage would persist a spurious assistant reply.
+            raise
         except TimeoutError as exc:
             logger.error("[%s] execution timed out: %s", self.agent_name, exc, exc_info=True)
             result.status = StageStatus.FAILED

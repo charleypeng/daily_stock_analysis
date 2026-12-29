@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 class RiskAgent(BaseAgent):
     agent_name = "risk"
+    market_inputs = {"get_realtime_quote": "realtime_quote", "get_stock_info": "stock_info"}
     max_steps = 4
     tool_names = [
         "search_stock_news",
@@ -111,6 +112,8 @@ from your search results. Do NOT invent risks.
             parts[0] += f" ({ctx.stock_name})"
         parts.append("for ALL risk factors listed in your instructions.")
         parts.append("Search for latest news if you haven't received intel data yet.")
+        if ctx.get_data("realtime_quote") or ctx.get_data("stock_info"):
+            parts.append("Use the supplied market data first. Only request missing evidence or a necessary refresh.")
 
         # Feed any existing intel data so the risk agent doesn't redo searches
         if ctx.get_data("intel_opinion"):

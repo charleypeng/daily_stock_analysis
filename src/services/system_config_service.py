@@ -87,6 +87,7 @@ from src.llm.errors import call_litellm_with_param_recovery
 from src.llm.backend_registry import (
     AUTO_AGENT_BACKEND_ID,
     CODEX_CLI_BACKEND_ID,
+    EXTERNAL_AGENT_NAMES,
     GENERATION_ONLY_BACKEND_IDS,
     LOCAL_CLI_GENERATION_BACKEND_IDS,
     LITELLM_BACKEND_ID,
@@ -255,6 +256,7 @@ class SystemConfigService:
         r"^LLM_[A-Z0-9_]+_(PROTOCOL|API_SURFACE|BASE_URL|API_KEY|API_KEYS|MODELS|EXTRA_HEADERS|ENABLED)$"
     )
     _AGENT_BACKEND_STATUS_EXACT_KEYS = {
+        "OPENCODE_CLI_MODEL",
         "AGENT_BACKEND",
         "AGENT_GENERATION_BACKEND",
         "AGENT_LITELLM_MODEL",
@@ -3437,8 +3439,8 @@ class SystemConfigService:
           AGENT_SKILLS naming something other than "all" when the runtime
           auto-enable decision (:func:`can_auto_enable_agent_for_config`) would
           actually switch stock analysis into Agent mode. That path goes through
-          build_agent_executor and LLMToolAdapter directly and is not governed by
-          AGENT_BACKEND, so it needs its own check.
+          build_agent_executor and LLMToolAdapter directly. Explicit external
+          Agent runtimes do not activate the LiteLLM graph.
 
         Without this, a save that only flips one of those keys can activate a
         model dependency that is already broken: the save succeeds, the path
@@ -3448,6 +3450,8 @@ class SystemConfigService:
         Explicit retired backend values are still rejected by field validation;
         an existing retired value does not block an unrelated partial save.
         """
+        if normalize_backend_id(effective_map.get("AGENT_BACKEND"), default="auto") in EXTERNAL_AGENT_NAMES:
+            return False
         if cls._update_activates_litellm_agent(effective_map, updated_keys):
             return True
         if not any(key in updated_keys for key in cls._AGENT_ANALYSIS_KEYS):
@@ -4646,6 +4650,7 @@ class SystemConfigService:
         effective_map.update(
             {
                 "AGENT_BACKEND": runtime_config.agent_backend,
+                "OPENCODE_CLI_MODEL": getattr(runtime_config, "opencode_cli_model", ""),
                 "AGENT_GENERATION_BACKEND": runtime_config.agent_generation_backend,
                 "AGENT_LITELLM_MODEL": runtime_config.agent_litellm_model,
                 "AGENT_ARCH": runtime_config.agent_arch,
@@ -4992,6 +4997,17 @@ class SystemConfigService:
         effective_map: Dict[str, str],
         primary_check: Dict[str, Any],
     ) -> Dict[str, Any]:
+        selected = normalize_backend_id(effective_map.get("AGENT_BACKEND"), default="auto")
+        if selected in EXTERNAL_AGENT_NAMES:
+            status = AgentBackendStatusService(effective_map=effective_map).get_status()
+            label = EXTERNAL_AGENT_NAMES[selected]
+            return self._setup_check(
+                "llm_agent", ("Agent 渠道", "Agent channel"), "agent", True,
+                "configured" if status["available"] else "needs_action",
+                ((f"已找到 {label}，登录状态在首次调用时确认。", f"{label} found. Sign-in is checked on first use.")
+                 if status["available"] else (f"{label} 不可用", f"{label} unavailable")),
+                ("检查 Agent 模式和服务运行环境内的命令。", "Check Agent mode and the CLI in the server environment."),
+            )
         generation_backend = normalize_backend_id(
             effective_map.get("GENERATION_BACKEND"),
             default=LITELLM_BACKEND_ID,

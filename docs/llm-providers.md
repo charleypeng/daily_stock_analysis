@@ -12,7 +12,7 @@
 | Channels 渠道模式（推荐） | 多服务商、多 Key 轮询、主备 fallback、Web 可视化管理 | `LLM_CHANNELS` + `LLM_<CHANNEL>_*` |
 | YAML 高级路由 | 企业级多部署路由、`os.environ/VAR` 引用、按模型 `extra_body` | `LITELLM_CONFIG` / `LITELLM_CONFIG_YAML` |
 
-优先级固定为：`YAML > LLM_CHANNELS > 单厂商 Key`。本地 CLI 生成后端（`GENERATION_BACKEND=codex_cli|claude_code_cli|opencode_cli`）为独立外层生成开关，仅用于普通分析与大盘复盘，问股 Agent 固定使用 `AGENT_BACKEND=auto|litellm`。
+优先级固定为：`YAML > LLM_CHANNELS > 单厂商 Key`。本地 CLI 生成后端（`GENERATION_BACKEND=codex_cli|claude_code_cli|opencode_cli`）为独立外层生成开关，仅用于普通分析与大盘复盘，问股和 Agent 分析独立使用 `AGENT_BACKEND`，可选默认 LiteLLM、Codex、DeepSeek Harness、Claude Code 或 OpenCode。详见[服务端配置与分工](full-guide.md#在问股中使用外部-agent)。
 
 ## 常用服务商预设速查
 

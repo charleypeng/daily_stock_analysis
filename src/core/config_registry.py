@@ -10,6 +10,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
+from src.llm.backend_registry import AGENT_RUNTIME_BACKEND_IDS, EXTERNAL_AGENT_NAMES
 from src.config import (
     AGENT_CONTEXT_COMPRESSION_PROFILES,
     AGENT_MAX_STEPS_DEFAULT,
@@ -160,7 +161,7 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     },
     "OPENCODE_CLI_MODEL": {
         "title": "OpenCode CLI Model",
-        "description": "Optional model override passed to OpenCode CLI when GENERATION_BACKEND=opencode_cli. Leave empty to use OpenCode's default model.",
+        "description": "Optional provider/model for OpenCode reports and agents. Leave empty for the CLI default.",
         "category": "ai_model",
         "data_type": "string",
         "ui_control": "text",
@@ -4152,8 +4153,8 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "warning_codes": [],
     },
     "AGENT_BACKEND": {
-        "title": "Ask-Stock Backend",
-        "description": "Choose how the ask-stock Chat runs. Auto keeps the current default-model route.",
+        "title": "Agent backend",
+        "description": "Default for stock chat and Agent analysis. Auto uses LiteLLM. External agents receive the task and permitted data through the selected CLI.",
         "category": "agent",
         "data_type": "string",
         "ui_control": "select",
@@ -4164,13 +4165,15 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "options": [
             {"label": "Auto (recommended)", "value": "auto"},
             {"label": "Default model settings", "value": "litellm"},
+            *({"label": label, "value": key} for key, label in EXTERNAL_AGENT_NAMES.items()),
         ],
-        "validation": {"enum": ["auto", "litellm"]},
+        "validation": {"enum": list(AGENT_RUNTIME_BACKEND_IDS)},
         "display_order": 2,
         "help_key": "settings.agent.AGENT_BACKEND",
         "examples": [
             "AGENT_BACKEND=auto",
             "AGENT_BACKEND=litellm",
+            "AGENT_BACKEND=codex_cli",
         ],
         "docs": [
             {

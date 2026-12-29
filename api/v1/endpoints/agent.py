@@ -4,11 +4,13 @@ Agent API endpoints.
 """
 
 import asyncio
+from copy import copy
 import json
 import logging
+import time
 import uuid
 from functools import partial
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -20,6 +22,8 @@ from src.config import get_config
 from src.core.stock_execution_context import (
     StockCancellationToken, raise_if_stock_cancelled, set_current_stock_cancellation,
 )
+from src.llm.backend_registry import EXTERNAL_AGENT_NAMES
+from src.llm.local_cli_backend import effective_local_cli_concurrency
 from src.services.agent_chat_session_service import AgentChatSessionService, sanitize_chat_error
 from src.services.agent_model_service import list_agent_model_deployments
 from src.services.run_diagnostics import (
@@ -54,10 +58,18 @@ router = APIRouter()
 
 
 
+AgentChoice = Literal["litellm", "codex_cli", "dsh_cli", "claude_code_cli", "opencode_cli"]
+AgentMode = Literal["single", "quick", "standard", "full", "specialist"]
+AgentRole = Literal["technical", "intel", "risk", "decision", "specialist"]
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     message: str
+    backend: Optional[AgentChoice] = None
+    mode: Optional[AgentMode] = None
+    role_backends: Dict[AgentRole, AgentChoice] = Field(default_factory=dict)
     session_id: Optional[str] = None
     session_generation: Optional[str] = Field(default=None, min_length=1, max_length=36)
     request_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
@@ -106,6 +118,12 @@ class ChatResponse(BaseModel):
         default=None, pattern="^[a-f0-9]{32}$", description="Server-generated usage trace for this turn",
     )
     error: Optional[str] = None
+    backend: str
+    mode: AgentMode
+    role_backends: Dict[AgentRole, AgentChoice] = Field(default_factory=dict)
+    duration_ms: int
+    reused_reads: int
+    error_code: Optional[str] = None
     active_stock_context: Optional[ActiveStockContextResponse]
     session_state_version: int
     session_generation: str
@@ -122,6 +140,16 @@ def _public_chat_state(*, active_stock_context, session_state_version, session_g
         "session_state_version": session_state_version,
         "session_generation": session_generation,
         "session_state": {"selected_skill_ids": selected_skill_ids},
+    }
+
+
+def _execution_metrics(result, start: float) -> dict[str, int]:
+    return {
+        "duration_ms": round((time.monotonic() - start) * 1000),
+        "reused_reads": getattr(result, "prefilled_reads", 0) + sum(
+            1 for call in (getattr(result, "tool_calls_log", None) or [])
+            if call.get("cached") and call.get("success")
+        ),
     }
 
 
@@ -203,6 +231,14 @@ class AgentModelsResponse(BaseModel):
     models: List[AgentModelDeployment]
 
 
+class AgentChatStatus(AgentBackendStatusResponse):
+    mode: AgentMode
+    cli_concurrency: int
+    options: List[AgentBackendStatusResponse]
+    debate_enabled: bool
+    single_allowed: bool
+
+
 @router.get("/models", response_model=AgentModelsResponse)
 async def get_agent_models():
     """Get configured Agent model deployments for frontend selection."""
@@ -210,7 +246,8 @@ async def get_agent_models():
     from src.agent.agent_backend import AgentBackendConfigError, resolve_agent_backend_id
 
     try:
-        resolve_agent_backend_id(config)
+        if resolve_agent_backend_id(config) != "litellm":
+            return AgentModelsResponse(models=[])
     except AgentBackendConfigError:
         return AgentModelsResponse(models=[])
     return AgentModelsResponse(
@@ -218,11 +255,39 @@ async def get_agent_models():
     )
 
 
-@router.get("/status", response_model=AgentBackendStatusResponse)
-async def get_agent_status():
+@router.get("/status", response_model=Union[AgentChatStatus, AgentBackendStatusResponse])
+async def get_agent_status(include_options: bool = False):
     """Return the current effective Chat backend status for the Chat page."""
-    payload = await asyncio.to_thread(_get_agent_chat_status, get_config())
-    return _agent_status_response(payload)
+    config = get_config()
+    if include_options:
+        return await asyncio.to_thread(_chat_options, config)
+    return _agent_status_response(await asyncio.to_thread(_get_agent_chat_status, config))
+
+
+def _chat_mode(config) -> str:
+    if getattr(config, "agent_arch", "single") != "multi":
+        return "single"
+    return getattr(config, "agent_orchestrator_mode", "standard")
+
+
+def _single_allowed(config) -> bool:
+    return _chat_mode(config) == "single" or not getattr(config, "agent_role_policy", "")
+
+
+def _chat_options(config):
+    """No executable is launched, even when listing the whole catalog."""
+    status = _agent_status_response(_get_agent_chat_status(config))
+    options = []
+    for key in ("litellm", *EXTERNAL_AGENT_NAMES):
+        candidate = copy(config)
+        candidate.agent_backend = key
+        options.append(_agent_status_response(_get_agent_chat_status(candidate)))
+    return AgentChatStatus(
+        **status.model_dump(), options=options, mode=_chat_mode(config),
+        cli_concurrency=effective_local_cli_concurrency(config),
+        debate_enabled=getattr(config, "agent_debate_enabled", False),
+        single_allowed=_single_allowed(config),
+    )
 
 
 def _agent_status_response(payload: Dict[str, Any]) -> AgentBackendStatusResponse:
@@ -312,8 +377,7 @@ async def agent_chat(
     http_request: Request = None,
 ):
     """Chat with the AI Agent without progress events."""
-    config = get_config()
-    backend_id = _select_agent_chat_backend(config)
+    config, backend_id = _resolve_chat_runtime(request)
 
     session_id = request.session_id or str(uuid.uuid4())
     trace_id = build_trace_id()
@@ -321,6 +385,7 @@ async def agent_chat(
     def respond():
         executor, turn, accepted, clarification = _prepare_chat_request(request, config, session_id, session_service)
         raise_if_stock_cancelled()
+        start = time.monotonic()
         if clarification is not None:
             result = _clarification_result(session_service, accepted, clarification, backend_id)
         else:
@@ -332,6 +397,11 @@ async def agent_chat(
             session_id=session_id,
             trace_id=trace_id,
             error=result.error,
+            backend=backend_id,
+            mode=_chat_mode(config),
+            role_backends=request.role_backends,
+            error_code=getattr(result, "error_code", None),
+            **_execution_metrics(result, start),
             **_accepted_state_payload(accepted),
         )
 
@@ -488,6 +558,52 @@ def _select_agent_chat_backend(config) -> str:
     return evaluation["backend"]
 
 
+def _resolve_chat_runtime(request: ChatRequest):
+    """Resolve all choices before accepting a turn. Never mutate the shared Config."""
+    config = get_config()
+    if request.mode == "single" and not _single_allowed(config):
+        raise HTTPException(status_code=400, detail={
+            "error": "role_policy_required", "message": "Server role policy requires multi-agent analysis",
+        })
+    if request.mode or request.backend or request.role_backends:
+        config = copy(config)
+        if request.backend:
+            config.agent_backend = request.backend
+        if request.mode:
+            config.agent_arch = "single" if request.mode == "single" else "multi"
+            if request.mode != "single":
+                config.agent_orchestrator_mode = request.mode
+        config.agent_role_backends = dict(request.role_backends)
+    backend = _select_agent_chat_backend(config)
+    mode = _chat_mode(config)
+    if mode == "single" and not request.role_backends:
+        return config, backend
+    roles = set() if mode == "single" else {"technical", "decision"}
+    if mode in {"standard", "full", "specialist"}:
+        roles.add("intel")
+    if mode in {"full", "specialist"} or (roles and getattr(config, "agent_debate_enabled", False)):
+        roles.add("risk")
+    if mode == "specialist":
+        roles.add("specialist")
+    if request.role_backends.keys() - roles:
+        raise HTTPException(status_code=422, detail={"error": "inactive_role", "message": "Role is not active in this mode"})
+    for key in set(request.role_backends.values()) - {backend}:
+        candidate = copy(config)
+        candidate.agent_backend = key
+        _select_agent_chat_backend(candidate)
+    from src.agent.role_policy import parse_role_policy
+    try:
+        policy = parse_role_policy(config)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"error": "invalid_role_policy", "message": str(exc)}) from exc
+    if policy and any(rule.model and request.role_backends.get(name, backend) != "litellm"
+                      for name, rule in policy.roles.items() if name in roles):
+        raise HTTPException(status_code=400, detail={
+            "error": "role_model_pinned", "message": "Server role policy requires a specific model for this role",
+        })
+    return config, backend
+
+
 async def _run_research_in_background(
     agent,
     question: str,
@@ -639,8 +755,7 @@ async def agent_chat_stream(
       - done: analysis complete, contains 'content' and 'success'
       - error: error occurred, contains 'message'
     """
-    config = get_config()
-    backend_id = _select_agent_chat_backend(config)
+    config, backend_id = _resolve_chat_runtime(request)
 
     session_id = request.session_id or str(uuid.uuid4())
     loop = asyncio.get_running_loop()
@@ -661,6 +776,7 @@ async def agent_chat_stream(
         publish(event)
 
     def run_sync(executor, turn):
+        start = time.monotonic()
         try:
             result = executor.execute_turn(turn, progress_callback=progress_callback)
             event = {
@@ -669,6 +785,7 @@ async def agent_chat_stream(
                 "content": result.content,
                 "error": result.error,
                 "total_steps": result.total_steps,
+                **_execution_metrics(result, start),
                 "session_id": session_id,
             }
             event.update({
@@ -741,6 +858,8 @@ async def agent_chat_stream(
                 "type": "accepted",
                 "can_stop": clarification is None,
                 "backend": backend_id,
+                "mode": _chat_mode(config),
+                "role_backends": request.role_backends,
                 "request_id": request_id,
                 "trace_id": trace_id,
                 "session_id": session_id,
@@ -759,6 +878,7 @@ async def agent_chat_stream(
                 )
                 event = {"type": "done", "success": result.success, "content": result.content,
                          "error": None, "total_steps": 0, "session_id": session_id,
+                         "duration_ms": 0, "reused_reads": 0,
                          "backend": backend_id, "request_id": request_id, "trace_id": trace_id, "error_code": None}
                 finished = True
                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
