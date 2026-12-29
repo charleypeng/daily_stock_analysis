@@ -846,6 +846,7 @@ class StockAnalysisPipeline:
             # Step 2: 获取筹码分布 - 使用统一入口，带熔断保护
             # 指数目标跳过筹码分布（INDEX_SKIP_MODULES 能力矩阵）
             chip_data = None
+            chip_miss = None
             if is_index and "chip_distribution" in INDEX_SKIP_MODULES:
                 logger.debug(f"{log_stock_name}({code}) skipping chip distribution for index target")
             else:
@@ -858,6 +859,9 @@ class StockAnalysisPipeline:
                             f"90%_concentration={chip_data.concentration_90:.2%}"
                         )
                     else:
+                        from src.services.history_loader import get_frozen_target_date
+
+                        chip_miss = (code, get_frozen_target_date() or date.today(), time.monotonic())
                         logger.debug(f"{log_stock_name}({code}) chip distribution fetch failed or disabled")
                 except Exception as e:
                     logger.warning(f"{log_stock_name}({code}) failed to fetch chip distribution: {e}")
@@ -1100,6 +1104,7 @@ class StockAnalysisPipeline:
                     chip_data,
                     fundamental_context,
                     trend_result,
+                    chip_miss=chip_miss,
                     volume_unverified=volume_unverified,
                     intraday_volume_context=intraday_volume_context,
                     market_phase_context=market_phase_context_dict,
@@ -1708,6 +1713,8 @@ class StockAnalysisPipeline:
         if chip_data:
             current_price = getattr(realtime_quote, 'price', 0) if realtime_quote else 0
             enhanced['chip'] = {
+                'date': chip_data.date,
+                'source': chip_data.source,
                 'profit_ratio': chip_data.profit_ratio,
                 'avg_cost': chip_data.avg_cost,
                 'concentration_90': chip_data.concentration_90,
@@ -2419,6 +2426,7 @@ class StockAnalysisPipeline:
         fundamental_context: Optional[Dict[str, Any]] = None,
         trend_result: Optional[TrendAnalysisResult] = None,
         *,
+        chip_miss: Optional[Tuple[str, date, float]] = None,
         volume_unverified: bool = False,
         intraday_volume_context: Optional[Dict[str, Any]] = None,
         market_phase_context: Optional[Dict[str, Any]] = None,
@@ -2844,7 +2852,7 @@ class StockAnalysisPipeline:
                     code,
                     unverified=volume_unverified,
                     intraday_volume_context=intraday_volume_context,
-                ), agent_chip_scope(chip_data):
+                ), agent_chip_scope(chip_data, miss=chip_miss):
                     agent_result = executor.run(message, context=initial_context)
             except Exception as exc:
                 record_llm_run(
@@ -3424,6 +3432,17 @@ class StockAnalysisPipeline:
         if df is None or df.empty:
             return None
 
+        from data_provider.base import (
+            extract_volume_missing_dates,
+            normalize_iso_date_set,
+            normalize_iso_date_str,
+        )
+
+        attrs = dict(getattr(df, "attrs", {}))
+        missing_vol_dates = extract_volume_missing_dates(df)
+        amount_unavailable = bool(attrs.get("amount_unavailable"))
+        missing_amt_dates = normalize_iso_date_set(attrs.get("amount_missing_dates"))
+
         frame = df.copy()
         frame.columns = [str(column).lower() for column in frame.columns]
         if "date" in frame.columns:
@@ -3435,13 +3454,25 @@ class StockAnalysisPipeline:
 
         def normalize_row(row: Dict[str, Any]) -> Dict[str, Any]:
             normalized: Dict[str, Any] = {"code": row.get("code") or code}
-            for key in ("open", "high", "low", "close", "volume", "amount", "pct_chg", "ma5", "ma10", "ma20", "volume_ratio"):
-                value = row.get(key)
-                if pd.notna(value):
-                    normalized[key] = float(value)
             row_date = row.get("date")
             if hasattr(row_date, "date"):
                 row_date = row_date.date()
+            row_date_iso = normalize_iso_date_str(row_date)
+            for key in ("open", "high", "low", "close", "volume", "amount", "pct_chg", "ma5", "ma10", "ma20", "volume_ratio"):
+                if key == "volume" and row_date_iso and row_date_iso in missing_vol_dates:
+                    normalized[key] = None
+                    continue
+                if key == "amount" and (amount_unavailable or (row_date_iso and row_date_iso in missing_amt_dates)):
+                    normalized[key] = None
+                    continue
+                value = row.get(key)
+                if pd.notna(value):
+                    numeric = float(value)
+                    if math.isfinite(numeric):
+                        if key == "volume" and numeric < 0:
+                            normalized[key] = None
+                        else:
+                            normalized[key] = numeric
             normalized["date"] = row_date.isoformat() if hasattr(row_date, "isoformat") else str(row_date)
             return normalized
 
@@ -3455,12 +3486,19 @@ class StockAnalysisPipeline:
             yesterday = normalize_row(rows[-2])
             context["yesterday"] = yesterday
             yesterday_volume = yesterday.get("volume")
-            if yesterday_volume:
-                context["volume_change_ratio"] = round(float(today.get("volume", 0)) / float(yesterday_volume), 2)
+            today_volume = today.get("volume")
+            if (
+                yesterday_volume is not None
+                and today_volume is not None
+                and yesterday_volume > 0
+                and today_volume >= 0
+            ):
+                context["volume_change_ratio"] = round(float(today_volume) / float(yesterday_volume), 2)
             yesterday_close = yesterday.get("close")
-            if yesterday_close:
+            today_close = today.get("close")
+            if yesterday_close is not None and today_close is not None and yesterday_close > 0:
                 context["price_change_ratio"] = round(
-                    (float(today.get("close", 0)) - float(yesterday_close)) / float(yesterday_close) * 100,
+                    (float(today_close) - float(yesterday_close)) / float(yesterday_close) * 100,
                     2,
                 )
             context["ma_status"] = self.db._analyze_ma_status(SimpleNamespace(**today))
