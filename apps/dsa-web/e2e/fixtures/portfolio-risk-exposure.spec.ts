@@ -93,13 +93,12 @@ for (const state of ['complete', 'missing-price', 'snapshot-error', 'invalid-top
     if (state === 'rounded-tail') {
       await expect(dashboard.getByText('Top1: 600519')).toBeVisible();
       await expect(dashboard.getByText('Top1: 白酒')).toBeVisible();
-      await expect(dashboard.getByText('100.00%')).toHaveCount(4);
-      await expect(page.locator('.recharts-pie-sector')).toHaveCount(1);
+      await expect(dashboard.getByText('100.00%', { exact: true })).toHaveCount(5);
       await expect(page.getByText('暂无集中度数据', { exact: true })).toHaveCount(0);
     }
     if (state === 'complete') {
       await expect(dashboard.getByText('Top1: 600519')).toBeVisible();
-      await expect(dashboard.getByText('60.00%')).toHaveCount(3);
+      await expect(dashboard.getByText('60.00%', { exact: true })).toHaveCount(4);
     }
     if (state === 'invalid-top') {
       await expect(dashboard.getByText('Top1: AAPL')).toHaveCount(0);
@@ -114,19 +113,37 @@ for (const state of ['complete', 'missing-price', 'snapshot-error', 'invalid-top
     for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      // Screenshot animations:disabled does not stop Recharts' JavaScript animation.
-      // Assert every expected sector has its final arc (outerRadius=90, no inner
-      // radius/padding), including the position fallback in invalid-sector.
+      if (state === 'complete' && viewport.width === 390) {
+        const positions = page.getByRole('table', { name: '持仓明细' });
+        const symbol = positions.getByText('600519', { exact: true });
+        await symbol.scrollIntoViewIfNeeded();
+        const before = await symbol.boundingBox();
+        const offset = await positions.evaluate(table => {
+          const scroller = table.parentElement!;
+          scroller.scrollLeft = scroller.scrollWidth;
+          return scroller.scrollLeft;
+        });
+        expect(offset).toBeGreaterThan(0);
+        await expect(symbol).toBeInViewport();
+        expect((await symbol.boundingBox())!.x).toBeCloseTo(before!.x, 0);
+        await expect(positions.getByRole('button', { name: '分析', exact: true }).first()).toBeInViewport();
+      }
+      // The fill must reflect the reported weight, including the position
+      // fallback. A truncated list must never be rescaled to a 100% total.
       const weights = state === 'rounded-tail' ? [100]
         : state === 'complete' || state === 'invalid-sector' ? [60, 40] : [];
-      const sectors = page.locator('.recharts-pie-sector path');
-      await expect(sectors).toHaveCount(weights.length);
+      const breakdown = dashboard.getByRole('list', { name: /行业集中度分布|当前展示个股集中度/ });
+      const rows = breakdown.getByRole('listitem');
+      await expect(rows).toHaveCount(weights.length);
       for (const [index, weight] of weights.entries()) {
-        const expectedLength = 180 + 90 * Math.PI * 2 * weight / 100;
-        await expect.poll(async () => Math.abs(
-          await sectors.nth(index).evaluate((path) => (path as SVGPathElement).getTotalLength())
-          - expectedLength,
-        )).toBeLessThan(0.5);
+        const row = rows.nth(index);
+        await expect(row).toContainText(`${weight.toFixed(2)}%`);
+        const track = row.locator('[aria-hidden="true"]');
+        const ratio = await track.evaluate(element => {
+          const fill = element.firstElementChild!;
+          return fill.getBoundingClientRect().width / element.getBoundingClientRect().width;
+        });
+        expect(ratio).toBeCloseTo(weight / 100, 2);
       }
       const screenshot = testInfo.outputPath(`portfolio-${state}-${viewport.width}.png`);
       await dashboard.screenshot({ path: screenshot, animations: 'disabled' });

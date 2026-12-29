@@ -55,7 +55,7 @@ test('saved report fetches price levels on demand and recovers from empty and fa
 
   await page.goto('/');
   const toggle = page.getByRole('button', { name: 'Levels Chart' });
-  const card = page.locator('.terminal-card').filter({ has: toggle }).last();
+  const card = page.locator('[data-slot=card]').filter({ has: toggle }).last();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 15000 });
   expect(historyRequests).toBe(0);
   const request = page.waitForRequest('**/api/v1/stocks/EXAMPLE/history?*');
@@ -305,7 +305,7 @@ for (const language of ['en', 'ko'] as const) {
     });
     await page.goto('/');
     const toggle = page.getByRole('button', { name: korean ? '가격대 차트' : 'Levels Chart' });
-    const card = page.locator('.terminal-card').filter({ has: toggle }).last();
+    const card = page.locator('[data-slot=card]').filter({ has: toggle }).last();
     await toggle.click();
     await card.getByRole('button', { name: korean ? '전체' : 'All', exact: true }).click();
     const detail = card.getByTestId('price-level-detail');
@@ -437,7 +437,7 @@ for (const sample of clusteredPrices) {
     await page.setViewportSize({ width: 1600, height: 1000 });
     await page.goto('/');
     const toggle = page.getByRole('button', { name: 'Levels Chart' });
-    const card = page.locator('.terminal-card').filter({ has: toggle }).last();
+    const card = page.locator('[data-slot=card]').filter({ has: toggle }).last();
     await toggle.click();
     await card.getByRole('button', { name: 'All', exact: true }).click();
     const detail = card.getByTestId('price-level-detail');
@@ -569,7 +569,7 @@ test('focus preserves selected overlay paths and recovers across window and rang
   });
   await page.goto('/');
   const toggle = page.getByRole('button', { name: 'Levels Chart' });
-  const card = page.locator('.terminal-card').filter({ has: toggle }).last();
+  const card = page.locator('[data-slot=card]').filter({ has: toggle }).last();
   await toggle.click();
   const overview = card.getByTestId('price-level-overview');
   const ma60 = card.getByRole('button', { name: 'MA60', exact: true });

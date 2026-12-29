@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { BacktestEquityPoint, PerformanceMetrics } from '../../../types/backtest';
 import { BacktestQuantInsights } from '../BacktestQuantInsights';
@@ -62,6 +62,15 @@ describe('BacktestQuantInsights', () => {
     expect(polyline?.getAttribute('points')?.trim().split(/\s+/)).toHaveLength(4);
     expect(container.querySelector('svg line')).not.toBeNull();
     expect(screen.getByText('2026-03-01')).toBeInTheDocument();
+    const inspector = screen.getByRole('slider', { name: 'Explore equity by sample' });
+    expect(inspector).toHaveAttribute('aria-valuetext', '2026-03-03 · +8.00%');
+    expect(inspector).toHaveAttribute('max', '2');
+    fireEvent.change(inspector, { target: { value: '1' } });
+    expect(screen.getByText('2026-03-02 · -2.00%')).toHaveClass('text-price-down');
+    fireEvent.change(inspector, { target: { value: '0' } });
+    expect(inspector).toHaveAttribute('aria-valuetext', '2026-03-01 · +5.00%');
+    fireEvent.keyDown(inspector, { key: 'Escape' });
+    expect(screen.getByText('Latest · +8.00%')).toHaveClass('text-price-up');
   });
 
   it('avoids 0% cliff, omits off-range zero line, and clamps baseline for sliced trailing curves', () => {

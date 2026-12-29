@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMe
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ChevronDown, SlidersHorizontal } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, History, MessageSquareText, Send, SlidersHorizontal, Square } from 'lucide-react';
 import { cn } from '../utils/cn';
 import { agentApi } from '../api/agent';
 import { systemConfigApi } from '../api/systemConfig';
@@ -10,6 +10,10 @@ import { ApiErrorAlert, Badge, Button, ConfirmDialog, EmptyState, InlineAlert, S
 import { createParsedApiError, getParsedApiError } from '../api/error';
 import type { AgentStatusResponse, SkillInfo } from '../api/agent';
 import { DashboardStateBlock } from '../components/dashboard';
+import { AgentRuntimePicker } from '../components/chat/AgentRuntimePicker';
+import { AgentStages } from '../components/chat/AgentStages';
+import { agentFailureHint, compactAgentName, stageName, stageSucceeded } from '../locales/agentRuntime';
+import { agentLabel, isAgentBackend, type AgentRuntime } from '../types/agentRuntime';
 import {
   useAgentChatStore,
   type Message,
@@ -65,16 +69,10 @@ const QUICK_QUESTIONS: Array<{
 
 const MAX_SELECTED_SKILLS = 3;
 
-const isStageDoneSuccessful = (status?: string): boolean => {
-  if (!status) return true;
-  const normalized = status.trim().toLowerCase();
-  return ['completed', 'success', 'succeeded', 'done'].includes(normalized);
-};
-
 const getStageDoneLabel = (step: ProgressStep): string => {
   const stage = step.stage || 'stage';
   if (step.message) return step.message;
-  if (isStageDoneSuccessful(step.status)) return `${stage} completed`;
+  if (stageSucceeded(step.status)) return `${stage} completed`;
   return `${stage} ${step.status || 'finished'}`;
 };
 
@@ -114,6 +112,7 @@ const ChatPage: React.FC = () => {
     code?: string;
   } | null>(null);
   const [agentStatus, setAgentStatus] = useState<AgentStatusResponse | null>(null);
+  const [runtime, setRuntime] = useState<AgentRuntime>({});
   const [agentStatusError, setAgentStatusError] = useState<string | null>(null);
   const [agentStatusChecking, setAgentStatusChecking] = useState(true);
   // The registry is used only to validate report hints, never to confirm Chat state.
@@ -428,7 +427,7 @@ const ChatPage: React.FC = () => {
     agentStatusRequestIdRef.current = requestId;
     setAgentStatusChecking(true);
     try {
-      const status = await agentApi.getStatus();
+      const status = await agentApi.getStatus(true);
       if (!isMountedRef.current || agentStatusRequestIdRef.current !== requestId) return;
       setAgentStatus(status);
       setAgentStatusError(null);
@@ -451,18 +450,23 @@ const ChatPage: React.FC = () => {
   const quickQuestions = QUICK_QUESTIONS.filter((question) => availableSkillIds.size === 0 || availableSkillIds.has(question.skill));
   const selectedSkillIdSet = new Set(selectedSkillIds);
   const skillLimitReached = selectedSkillIds.length >= MAX_SELECTED_SKILLS;
-  const agentConfirmedUnavailable = Boolean(agentStatus && !agentStatus.available);
-  const agentAvailable = Boolean(agentStatus?.available) && !agentStatusChecking;
-  const agentUnavailableMessage = agentStatus?.errorCode === 'backend_removed'
+  const optionFor = (id: string) => agentStatus?.options?.find((item) => item.backend === id);
+  const selectedStatus = runtime.backend ? optionFor(runtime.backend) : agentStatus;
+  const unavailableRole = Object.values(runtime.role_backends ?? {}).find((id) => !optionFor(id)?.available);
+  const currentStatus = unavailableRole ? optionFor(unavailableRole) : selectedStatus;
+  const agentConfirmedUnavailable = Boolean(agentStatus && !currentStatus?.available);
+  const agentAvailable = Boolean(currentStatus?.available) && !agentStatusChecking;
+  const agentUnavailableMessage = currentStatus?.errorCode === 'backend_removed'
     ? t('settings.agentBackendRemoved')
-    : agentStatus?.errorCode === 'agent_mode_disabled'
+    : currentStatus?.errorCode === 'agent_mode_disabled'
       ? t('chat.agentModeDisabled')
+      : currentStatus?.experimental ? agentFailureHint(currentStatus.errorCode ?? undefined, language) || t('settings.agentBackendUnavailableDescription')
       : t('chat.defaultUnavailableMessage');
   const agentUnavailableError = agentConfirmedUnavailable
     ? createParsedApiError({
         title: t('chat.agentBackendUnavailableTitle'),
         message: agentUnavailableMessage,
-        rawMessage: `${agentStatus?.errorCode || 'capability_unsupported'}: ${agentStatus?.message || ''}`,
+        rawMessage: `${currentStatus?.errorCode || 'capability_unsupported'}: ${currentStatus?.message || ''}`,
         category: 'upstream_network',
       })
     : null;
@@ -519,6 +523,7 @@ const ChatPage: React.FC = () => {
   }, [selectedSkillIds, setSelectedSkillIds]);
 
   const handleStartNewChat = useCallback(() => {
+    setRuntime({});
     followUpContextRef.current = null;
     requestScrollToBottom('auto');
     useAgentChatStore.getState().startNewChat();
@@ -532,6 +537,7 @@ const ChatPage: React.FC = () => {
     }
     followUpContextRef.current = null;
     requestScrollToBottom('auto');
+    setRuntime({});
     switchSession(targetSessionId);
     setSidebarOpen(false);
   }, [requestScrollToBottom, sessionId, switchSession]);
@@ -636,6 +642,12 @@ const ChatPage: React.FC = () => {
       const contextForSend = overrideStockContext ?? followUpContextRef.current ?? undefined;
 
       const payload = {
+        ...runtime,
+        // Pin the displayed defaults so a concurrent settings change cannot
+        // redirect this message to a different provider.
+        ...(agentStatus.options?.length && isAgentBackend(agentStatus.backend)
+          ? { backend: runtime.backend ?? agentStatus.backend, mode: runtime.mode ?? agentStatus.mode }
+          : {}),
         message: msgText,
         session_id: sessionId,
         ...(requestedSkillIds !== null
@@ -656,7 +668,7 @@ const ChatPage: React.FC = () => {
         },
       });
     },
-    [agentAvailable, agentStatus, getSkillNames, input, loading, normalizeSelectedSkillIds, requestScrollToBottom, selectedSkillIds, sessionId, sessionSelectedSkillIds, startStream, t],
+    [agentAvailable, agentStatus, getSkillNames, input, loading, normalizeSelectedSkillIds, requestScrollToBottom, runtime, selectedSkillIds, sessionId, sessionSelectedSkillIds, startStream, t],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -781,6 +793,18 @@ const ChatPage: React.FC = () => {
     URL.revokeObjectURL(url);
   }, [getMessageSkillLabel, t]);
 
+  const stageStatus = (step: ProgressStep) => {
+    if (!step.backend || !step.stage) {
+      return step.type === 'stage_done' ? getStageDoneLabel(step) : step.message || `Starting ${step.stage || 'stage'}...`;
+    }
+    const label = `${stageName(step.stage, language)} · ${compactAgentName(step.backend, language)}`;
+    if (step.type === 'stage_start') return `${label}…`;
+    if (!stageSucceeded(step.status)) {
+      return `${label} · ${agentFailureHint(step.error_code, language) ?? (language === 'zh' ? '未完成' : 'Failed')}`;
+    }
+    return `${label} · ${(step.duration ?? 0).toFixed(1)}s`;
+  };
+
   const getCurrentStage = (steps: ProgressStep[]): string => {
     if (steps.length === 0) return t('chat.stageConnecting');
     const last = steps[steps.length - 1];
@@ -792,10 +816,7 @@ const ChatPage: React.FC = () => {
       const summary = typeof last.summary === 'string' ? last.summary.trim() : '';
       return summary ? `${doneText} · ${summary}` : doneText;
     }
-    if (last.type === 'stage_start')
-      return last.message || `Starting ${last.stage || 'stage'}...`;
-    if (last.type === 'stage_done')
-      return getStageDoneLabel(last);
+    if (last.type === 'stage_start' || last.type === 'stage_done') return stageStatus(last);
     if (last.type === 'pipeline_timeout')
       return last.message || `${last.stage || 'pipeline'} timed out`;
     if (last.type === 'pipeline_budget_skipped')
@@ -837,8 +858,7 @@ const ChatPage: React.FC = () => {
         </svg>
         <span className="flex items-center gap-1.5">
           <span className="opacity-60">{t('chat.thinkingProcess')}</span>
-          <span className="text-muted-text/50">·</span>
-          <span className="opacity-50">{summary}</span>
+          {toolSteps.length > 0 && <><span aria-hidden>·</span><span>{summary}</span></>}
         </span>
       </button>
     );
@@ -863,12 +883,12 @@ const ChatPage: React.FC = () => {
           statusClass = step.success ? 'chat-progress-item-success' : 'chat-progress-item-danger';
           iconClass = step.success ? 'chat-progress-dot-success' : 'chat-progress-dot-danger';
         } else if (step.type === 'stage_start') {
-          text = step.message || `Starting ${step.stage || 'stage'}...`;
+          text = stageStatus(step);
           statusClass = 'chat-progress-item-thinking';
           iconClass = 'chat-progress-dot-thinking';
         } else if (step.type === 'stage_done') {
-          const isSuccess = isStageDoneSuccessful(step.status);
-          text = getStageDoneLabel(step);
+          const isSuccess = stageSucceeded(step.status);
+          text = stageStatus(step);
           statusClass = isSuccess ? 'chat-progress-item-success' : 'chat-progress-item-danger';
           iconClass = isSuccess ? 'chat-progress-dot-success' : 'chat-progress-dot-danger';
         } else if (step.type === 'pipeline_timeout') {
@@ -897,7 +917,12 @@ const ChatPage: React.FC = () => {
           >
             <span className={cn('chat-progress-dot', iconClass)} />
             <span className="leading-relaxed">
+              {step.backend && step.stage && !step.type.startsWith('stage_') ? (
+                <span className="mr-1.5 font-medium">{stageName(step.stage, language)} · {compactAgentName(step.backend, language)}</span>
+              ) : null}
               {text}
+              {step.cached ? <span className="ml-1.5 text-xs">{language === 'en' ? 'Reused' : '已复用'}</span> : null}
+              {step.error_code ? <span className="ml-1.5 font-mono text-xs">{step.error_code}</span> : null}
               {stepSummary ? (
                 <span className="ml-1.5 font-mono text-[11px] text-muted-text/80">
                   · {stepSummary}
@@ -912,8 +937,8 @@ const ChatPage: React.FC = () => {
 
   const sidebarContent = (
     <>
-      <div className="flex items-center justify-between border-b border-white/5 bg-white/2 p-3.5">
-        <h2 className="text-sm font-semibold text-cyan uppercase tracking-[0.2em] flex items-center gap-2">
+      <div className="flex items-center justify-between border-b border-border px-4 py-3">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
@@ -921,7 +946,7 @@ const ChatPage: React.FC = () => {
         </h2>
         <button
           onClick={handleStartNewChat}
-          className="rounded-lg p-1.5 text-muted-text transition-all hover:bg-white/10 hover:text-foreground"
+          className="rounded-lg p-1.5 text-muted-text transition-all hover:bg-hover hover:text-foreground"
           aria-label={t('chat.newChatAria')}
         >
           <svg
@@ -1020,10 +1045,10 @@ const ChatPage: React.FC = () => {
   return (
     <div
       data-testid="chat-workspace"
-      className="flex h-[calc(100vh-5rem)] w-full min-w-0 gap-4 overflow-hidden sm:h-[calc(100vh-5.5rem)] lg:h-[calc(100vh-4.5rem)]"
+      className="flex h-[var(--workspace-height)] w-full min-w-0 gap-4 overflow-hidden p-3 sm:p-4"
     >
       {/* Desktop sidebar */}
-      <div className="hidden h-full w-64 flex-shrink-0 flex-col overflow-hidden rounded-[1.25rem] border border-white/8 bg-card/82 shadow-soft-card md:flex">
+      <div className="hidden h-full w-64 flex-shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-soft-card md:flex">
         {sidebarContent}
       </div>
 
@@ -1057,48 +1082,23 @@ const ChatPage: React.FC = () => {
 
       {/* Main chat area */}
       <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="mb-4 flex-shrink-0 space-y-3">
+        <header className="mb-3 shrink-0 space-y-1.5">
           <div className="flex items-start justify-between gap-2 sm:gap-4">
-            <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold text-foreground sm:text-2xl">
+            <h1 className="flex flex-wrap items-center gap-2 text-lg font-semibold tracking-tight text-foreground sm:text-xl">
               <button
                 onClick={() => setSidebarOpen(true)}
                 className="md:hidden p-1.5 -ml-1 rounded-lg hover:bg-hover transition-colors text-secondary-text hover:text-foreground"
                 aria-label={t('chat.historyTitle')}
               >
-                <svg
-                  className="w-5 h-5"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M4 6h16M4 12h16M4 18h16"
-                  />
-                </svg>
+                <History className="size-[18px]" aria-hidden="true" />
               </button>
-              <svg
-                className="hidden h-6 w-6 text-cyan sm:block"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
-                />
-              </svg>
               <span className="whitespace-nowrap">{t('chat.title')}</span>
-              {agentStatus ? (
+              {agentStatus && !agentStatus.options?.length ? (
                 <Badge
-                  variant={agentStatus.errorCode === 'backend_removed' ? 'warning' : 'history'}
+                  variant={agentStatus.errorCode === 'backend_removed' ? 'warning' : 'info'}
                   size="sm"
                 >
-                  {t(agentStatus.errorCode === 'backend_removed' ? 'settings.agentBackendRemovedLabel' : 'chat.defaultBackendBadge')}
+                  {agentLabel(agentStatus.backend, t(agentStatus.errorCode === 'backend_removed' ? 'settings.agentBackendRemovedLabel' : 'chat.defaultBackendBadge'))}
                 </Badge>
               ) : null}
             </h1>
@@ -1198,9 +1198,11 @@ const ChatPage: React.FC = () => {
               </div>
             )}
           </div>
-          <p className="text-secondary-text text-sm">
-            {t('chat.introDefault')}
-          </p>
+          {agentStatus?.options?.length ? (
+            <AgentRuntimePicker status={agentStatus} value={runtime} onChange={setRuntime} disabled={loading || agentStatusChecking} />
+          ) : (
+            <p className="hidden text-sm text-muted-foreground sm:block">{t('chat.introDefault')}</p>
+          )}
           {sendToast ? (
             <InlineAlert
               variant={sendToast.type === 'success' ? 'success' : 'danger'}
@@ -1211,7 +1213,7 @@ const ChatPage: React.FC = () => {
           ) : null}
         </header>
 
-        <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden border border-white/6 bg-card/78 glass-card">
+        <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden glass-card">
           {/* Messages */}
           <div
             className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -1225,37 +1227,30 @@ const ChatPage: React.FC = () => {
               testId="chat-message-scroll"
             >
             {messages.length === 0 && !loading ? (
-              <div className="flex h-full items-center justify-center">
+              <div className="flex min-h-full items-center justify-center">
                 <EmptyState
                   title={t('chat.startTitle')}
                   description={t('chat.emptyDescriptionDefault')}
-                  className="max-w-2xl border-dashed bg-card/55"
+                  className="max-w-2xl border-0 bg-transparent px-1 py-4 shadow-none"
                   icon={(
-                    <svg
-                      className="h-8 w-8"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={1.5}
-                        d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
-                      />
-                    </svg>
+                    <span className="inline-flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <MessageSquareText className="size-6" aria-hidden="true" />
+                    </span>
                   )}
                   action={(
                     <div className="flex max-w-lg flex-wrap justify-center gap-2">
                       {quickQuestions.map((q, i) => (
-                        <button
+                        <Button
                           key={i}
+                          variant="secondary"
+                          size="sm"
                           onClick={() => handleQuickQuestion(q)}
                           disabled={!agentAvailable}
-                          className="quick-question-btn disabled:cursor-not-allowed disabled:opacity-60"
+                          className="h-auto min-h-9 py-2"
                         >
                           {q.label}
-                        </button>
+                          <ArrowUpRight className="size-3.5 text-primary" aria-hidden="true" />
+                        </Button>
                       ))}
                     </div>
                   )}
@@ -1267,11 +1262,11 @@ const ChatPage: React.FC = () => {
                 return (
                 <div
                   key={msg.id}
-                  className={`flex gap-4 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}
+                  className={`flex gap-2 sm:gap-3 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}
                 >
                   <div
                     className={cn(
-                      'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[10px] font-bold shadow-sm transition-all',
+                      'hidden size-8 shrink-0 items-center justify-center rounded-lg text-[11px] font-semibold sm:flex',
                       msg.role === 'user' ? 'chat-avatar-user' : 'chat-avatar-ai'
                     )}
                   >
@@ -1279,7 +1274,7 @@ const ChatPage: React.FC = () => {
                   </div>
                   <div
                     className={cn(
-                      'group/message min-w-0 w-fit max-w-[min(100%,48rem)] overflow-hidden px-5 py-3.5 transition-colors',
+                      'group/message min-w-0 w-fit max-w-[min(100%,52rem)] overflow-hidden px-3.5 py-3 sm:px-4',
                       msg.role === 'user' ? 'chat-bubble-user' : 'chat-bubble-ai'
                     )}
                   >
@@ -1302,12 +1297,19 @@ const ChatPage: React.FC = () => {
                           {skillLabel}
                         </Badge> : null}
                         {msg.backend ? (
-                          <Badge variant={msg.backend === 'codex_app_server' ? 'warning' : 'history'} size="sm">
-                            {t(msg.backend === 'codex_app_server' ? 'chat.historicalCodexBackendBadge' : 'chat.defaultBackendBadge')}
+                          <Badge variant={msg.backend === 'codex_app_server' ? 'warning' : 'info'} size="sm">
+                            {agentLabel(msg.backend, t(msg.backend === 'codex_app_server' ? 'chat.historicalCodexBackendBadge' : 'chat.defaultBackendBadge'))}
                           </Badge>
                         ) : null}
+                        {msg.durationMs !== undefined && (
+                          <span className="self-center text-xs tabular-nums text-muted-foreground">
+                            {(msg.durationMs / 1000).toFixed(1)}s
+                            {msg.reusedReads ? (language === 'en' ? ` · ${msg.reusedReads} reused reads` : ` · 复用 ${msg.reusedReads} 次查询`) : ''}
+                          </span>
+                        )}
                       </div>
                     )}
+                    {msg.role === 'assistant' && <AgentStages steps={msg.thinkingSteps} />}
                     {msg.role === 'assistant' && renderThinkingBlock(msg)}
                     {msg.role === 'assistant' &&
                       expandedThinking.has(msg.id) &&
@@ -1341,7 +1343,7 @@ const ChatPage: React.FC = () => {
                             {t('chat.exportMessage')}
                           </button>
                         </div>
-                        <div className="chat-prose pr-20 sm:pr-24">
+                        <div className="chat-prose">
                           <Markdown remarkPlugins={[remarkGfm]}>
                             {msg.content}
                           </Markdown>
@@ -1386,6 +1388,7 @@ const ChatPage: React.FC = () => {
                       {getCurrentStage(progressSteps)}
                     </span>
                   </div>
+                  <AgentStages steps={progressSteps} />
                 </div>
               </div>
             )}
@@ -1428,7 +1431,7 @@ const ChatPage: React.FC = () => {
 
           {/* Input area */}
           <div
-            className="border-t border-white/6 bg-card/88 p-4 md:p-6 relative z-20"
+            className="relative z-20 border-t border-border bg-card p-3 sm:p-4"
             data-testid="chat-input-region"
           >
             <div className="space-y-3">
@@ -1639,15 +1642,16 @@ const ChatPage: React.FC = () => {
               </div>
             )}
 
-              <div className="flex items-end gap-3">
+              <div className="flex items-end gap-2">
                 <textarea
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={handleKeyDown}
+                  aria-label={t('chat.title')}
                   placeholder={t('chat.inputPlaceholder')}
                   disabled={loading || !agentAvailable}
                   rows={1}
-                  className="input-surface input-focus-glow flex-1 min-h-[44px] max-h-[200px] rounded-xl border bg-transparent px-4 py-2.5 text-sm transition-all focus:outline-none resize-none disabled:cursor-not-allowed disabled:opacity-60"
+                  className="input-surface input-focus-glow min-h-11 min-w-0 max-h-[min(200px,28dvh)] flex-1 resize-none rounded-lg border px-3 py-2.5 text-sm placeholder:whitespace-nowrap focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                   style={{ height: 'auto' }}
                   onInput={(e) => {
                     const t = e.target as HTMLTextAreaElement;
@@ -1656,8 +1660,10 @@ const ChatPage: React.FC = () => {
                   }}
                 />
                 {loading && canStopStream ? (
-                  <Button variant="danger-subtle" onClick={() => void stopStream()} className="shrink-0">
-                    {t('chat.stopAnalysis')}
+                  <Button variant="danger-subtle" onClick={() => void stopStream()}
+                    className="h-11 shrink-0 px-3 sm:px-4" title={t('chat.stopAnalysis')}>
+                    <Square className="size-3.5 fill-current" aria-hidden="true" />
+                    <span className="max-sm:sr-only">{t('chat.stopAnalysis')}</span>
                   </Button>
                 ) : (
                   <Button
@@ -1665,9 +1671,10 @@ const ChatPage: React.FC = () => {
                     onClick={() => handleSend()}
                     disabled={!input.trim() || loading || !agentAvailable}
                     isLoading={loading}
-                    className="btn-primary flex-shrink-0"
+                    className="h-11 shrink-0 px-3 sm:px-4"
                   >
-                    {t('chat.send')}
+                    <Send className="size-4" aria-hidden="true" />
+                    <span className="max-sm:sr-only">{t('chat.send')}</span>
                   </Button>
                 )}
               </div>

@@ -4,7 +4,12 @@ import { ChartCandlestick, Check, ChevronDown, ChevronUp, ExternalLink, History,
 import { backtestApi } from '../api/backtest';
 import type { ParsedApiError } from '../api/error';
 import { getParsedApiError } from '../api/error';
-import { ApiErrorAlert, Card, Badge, EmptyState, Pagination, StatusDot, Tooltip } from '../components/common';
+import { formatPriceChange, formatQuotedPrice, getPnlToneClass } from '../utils/format';
+import { SegmentedControl } from '../components/common/SegmentedControl';
+import { AppPage, ApiErrorAlert, Card, Badge, EmptyState, Pagination, StatusDot, Tooltip } from '../components/common';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '../components/ui/table';
 import { BacktestQuantInsights } from '../components/backtest/BacktestQuantInsights';
 import { QUANT_TEXT } from '../locales/quantLab';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
@@ -29,9 +34,9 @@ import { buildDecisionActionLabelMap, getDecisionActionLabel } from '../utils/de
 import { getMarketPhaseSummaryLabel } from '../utils/marketPhase';
 
 const BACKTEST_INPUT_CLASS =
-  'input-surface input-focus-glow h-11 w-full rounded-xl border bg-transparent px-4 text-sm transition-all focus:outline-none disabled:cursor-not-allowed disabled:opacity-60';
+  'input-surface input-focus-glow h-10';
 const BACKTEST_COMPACT_INPUT_CLASS =
-  'input-surface input-focus-glow h-10 rounded-xl border bg-transparent px-3 py-2 text-xs transition-all focus:outline-none disabled:cursor-not-allowed disabled:opacity-60';
+  'input-surface input-focus-glow h-10 min-w-0 w-full rounded-lg border px-2.5 text-xs focus:outline-none disabled:opacity-60';
 type BacktestText = (typeof BACKTEST_TEXT)[UiLanguage];
 
 interface AppliedBacktestFilters {
@@ -45,7 +50,7 @@ interface AppliedBacktestFilters {
 // ============ Helpers ============
 
 function pct(value?: number | null): string {
-  if (value == null) return '--';
+  if (value == null || !Number.isFinite(value)) return '--';
   return `${value.toFixed(1)}%`;
 }
 
@@ -111,11 +116,11 @@ function outcomeBadge(outcome: string | undefined, language: UiLanguage) {
   if (!outcome) return <Badge variant="default">--</Badge>;
   switch (outcome) {
     case 'win':
-      return <Badge variant="success" glow>{labels.win}</Badge>;
+      return <Badge variant="gain">{labels.win}</Badge>;
     case 'loss':
-      return <Badge variant="danger" glow>{labels.loss}</Badge>;
+      return <Badge variant="loss">{labels.loss}</Badge>;
     case 'neutral':
-      return <Badge variant="warning">{labels.neutral}</Badge>;
+      return <Badge variant="default">{labels.neutral}</Badge>;
     default:
       return <Badge variant="default">{outcome}</Badge>;
   }
@@ -149,11 +154,11 @@ function actualMovementBadge(movement: string | null | undefined, language: UiLa
   const labels = BACKTEST_MOVEMENT_LABELS[language];
   switch (movement) {
     case 'up':
-      return <Badge variant="success">{labels.up}</Badge>;
+      return <Badge variant="gain">{labels.up}</Badge>;
     case 'down':
-      return <Badge variant="danger">{labels.down}</Badge>;
+      return <Badge variant="loss">{labels.down}</Badge>;
     case 'flat':
-      return <Badge variant="warning">{labels.flat}</Badge>;
+      return <Badge variant="default">{labels.flat}</Badge>;
     default:
       return <Badge variant="default">--</Badge>;
   }
@@ -197,10 +202,10 @@ function boolIcon(value: boolean | null | undefined, text: BacktestText) {
 
 // ============ Metric Row ============
 
-const MetricRow: React.FC<{ label: string; value: string; accent?: boolean }> = ({ label, value, accent }) => (
-  <div className="backtest-metric-row">
-    <span className="label">{label}</span>
-    <span className={`value ${accent ? 'accent' : ''}`}>{value}</span>
+const MetricRow: React.FC<{ label: string; value: string; accent?: boolean; change?: number | null }> = ({ label, value, accent, change }) => (
+  <div className="flex items-baseline justify-between gap-2 border-b border-border/65 py-1.5">
+    <span className="text-xs text-secondary-text">{label}</span>
+    <span className={`text-sm font-semibold tabular-nums ${accent ? 'text-primary' : getPnlToneClass(change)}`}>{value}</span>
   </div>
 );
 
@@ -226,35 +231,35 @@ const PerformanceCard: React.FC<{ metrics: PerformanceMetrics; title: string; la
   const text = BACKTEST_TEXT[language];
   const phaseText = phaseBreakdownText(metrics, language);
   return (
-    <Card variant="gradient" padding="md" className="animate-fade-in">
-      <div className="mb-3">
-        <span className="label-uppercase">{title}</span>
+    <Card padding="sm" className="@container/performance">
+      <h2 className="mb-1.5 text-sm font-semibold">{title}</h2>
+      <div className="grid gap-x-5 @md/performance:grid-cols-2 @4xl/performance:grid-cols-4">
+        <MetricRow label={text.directionAccuracy} value={pct(metrics.directionAccuracyPct)} accent />
+        <MetricRow label={text.winRate} value={pct(metrics.winRatePct)} accent />
+        <MetricRow label={text.avgSimulatedReturn} value={pct(metrics.avgSimulatedReturnPct)} change={metrics.avgSimulatedReturnPct} />
+        <MetricRow label={text.avgStockReturn} value={pct(metrics.avgStockReturnPct)} change={metrics.avgStockReturnPct} />
+        <MetricRow label={text.stopLossTriggerRate} value={pct(metrics.stopLossTriggerRate)} />
+        <MetricRow label={text.takeProfitTriggerRate} value={pct(metrics.takeProfitTriggerRate)} />
+        <MetricRow label={text.avgDaysToFirstHit} value={metrics.avgDaysToFirstHit != null ? metrics.avgDaysToFirstHit.toFixed(1) : '--'} />
+        <div className="flex items-center justify-between gap-2 py-1.5 tabular-nums">
+          <span className="text-xs text-muted-text">{text.evaluationCount}</span>
+          <span className="text-xs text-secondary-text font-mono">
+            {metrics.completedCount ?? '--'} / {metrics.totalEvaluations ?? '--'}
+          </span>
+        </div>
       </div>
-      <MetricRow label={text.directionAccuracy} value={pct(metrics.directionAccuracyPct)} accent />
-      <MetricRow label={text.winRate} value={pct(metrics.winRatePct)} accent />
-      <MetricRow label={text.avgSimulatedReturn} value={pct(metrics.avgSimulatedReturnPct)} />
-      <MetricRow label={text.avgStockReturn} value={pct(metrics.avgStockReturnPct)} />
-      <MetricRow label={text.stopLossTriggerRate} value={pct(metrics.stopLossTriggerRate)} />
-      <MetricRow label={text.takeProfitTriggerRate} value={pct(metrics.takeProfitTriggerRate)} />
-      <MetricRow label={text.avgDaysToFirstHit} value={metrics.avgDaysToFirstHit != null ? metrics.avgDaysToFirstHit.toFixed(1) : '--'} />
-      <div className="backtest-metric-footer">
-        <span className="text-xs text-muted-text">{text.evaluationCount}</span>
-        <span className="text-xs text-secondary-text font-mono">
-          {Number(metrics.completedCount)} / {Number(metrics.totalEvaluations)}
-        </span>
-      </div>
-      <div className="flex items-center justify-between">
+      <div className="mt-1 flex items-center justify-between gap-2">
         <span className="text-xs text-muted-text">{text.outcomeSummary}</span>
         <span className="text-xs font-mono">
-          <span className="text-success">{metrics.winCount}</span>
+          <span className="text-price-up">{metrics.winCount ?? '--'}</span>
           {' / '}
-          <span className="text-danger">{metrics.lossCount}</span>
+          <span className="text-price-down">{metrics.lossCount ?? '--'}</span>
           {' / '}
-          <span className="text-warning">{metrics.neutralCount}</span>
+          <span className="text-secondary-text">{metrics.neutralCount ?? '--'}</span>
         </span>
       </div>
       {phaseText ? (
-        <div className="mt-3 border-t border-white/10 pt-2 text-xs text-muted-text">
+        <div className="mt-3 border-t border-border pt-2 text-xs text-muted-text">
           {formatUiText(text.phaseDistribution, { text: phaseText })}
         </div>
       ) : null}
@@ -286,12 +291,7 @@ const RunSummary: React.FC<{ data: BacktestRunResponse; language: UiLanguage }> 
 
 function fmtPrice(value?: number | null): string {
   if (value == null || !Number.isFinite(value)) return '--';
-  return value.toFixed(2);
-}
-
-function fmtSignedPct(value?: number | null): string {
-  if (value == null || !Number.isFinite(value)) return '--';
-  return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
+  return formatQuotedPrice(value);
 }
 
 const ReportBacktest: React.FC = () => {
@@ -653,33 +653,31 @@ const ReportBacktest: React.FC = () => {
   };
 
   return (
-    <div className="min-h-full flex flex-col rounded-[1.5rem] bg-transparent">
+    <AppPage className="flex flex-col gap-4">
+      <h1 className="sr-only">{t('layout.route.backtest.title')}</h1>
       {/* Header */}
-      <header className="flex-shrink-0 border-b border-white/5 px-3 py-3 sm:px-4">
-        <div className="flex max-w-5xl flex-wrap items-center gap-2">
-          <div className="relative min-w-0 flex-[1_1_220px]">
-            <input
+      <header className="shrink-0 rounded-xl border border-border bg-card p-3 shadow-soft-card sm:p-4">
+        <div className="grid grid-cols-2 items-end gap-2.5 md:grid-cols-4 xl:grid-cols-[minmax(14rem,1fr)_7rem_8rem_10rem_10rem]">
+          <div className="col-span-2 flex min-w-0 items-center gap-2 md:col-span-4 xl:col-span-1">
+            <Input
               type="text"
+              aria-label={text.codePlaceholder}
               value={codeFilter}
               onChange={(e) => setCodeFilter(e.target.value.toUpperCase())}
               onKeyDown={handleKeyDown}
               placeholder={text.codePlaceholder}
               disabled={isRunning}
-              className={BACKTEST_INPUT_CLASS}
+              className={`${BACKTEST_INPUT_CLASS} text-ellipsis`}
             />
+            <Button type="button" variant="outline" className="h-10 shrink-0" onClick={handleFilter} disabled={isLoadingResults}>
+              {text.filter}
+            </Button>
           </div>
-          <button
-            type="button"
-            onClick={handleFilter}
-            disabled={isLoadingResults}
-            className="btn-secondary flex items-center gap-1.5 whitespace-nowrap"
-          >
-            {text.filter}
-          </button>
-          <div className="flex items-center gap-2 whitespace-nowrap lg:w-40 lg:justify-between">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <span className="text-xs text-muted-text">{text.evalWindow}</span>
             <input
               type="number"
+              aria-label={text.evalWindow}
               min={1}
               max={120}
               value={evalDays}
@@ -690,23 +688,24 @@ const ReportBacktest: React.FC = () => {
               onKeyDown={handleKeyDown}
               placeholder="10"
               disabled={isRunning}
-              className={`${BACKTEST_COMPACT_INPUT_CLASS} w-24 text-center tabular-nums`}
+              className={`${BACKTEST_COMPACT_INPUT_CLASS} tabular-nums`}
             />
           </div>
-          <div className="flex items-center gap-2 whitespace-nowrap">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <span className="text-xs text-muted-text">{text.phase}</span>
             <select
+              aria-label={text.phase}
               value={phaseFilter}
               onChange={(e) => setPhaseFilter(e.target.value as BacktestPhaseFilter)}
               disabled={isRunning}
-              className={`${BACKTEST_COMPACT_INPUT_CLASS} w-28`}
+              className={BACKTEST_COMPACT_INPUT_CLASS}
             >
               {phaseFilterOptions.map((option) => (
                 <option key={option.value} value={option.value}>{option.label}</option>
               ))}
             </select>
           </div>
-          <div className="flex items-center gap-2 whitespace-nowrap">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <span className="text-xs text-muted-text">{text.startDate}</span>
             <input
               type="date"
@@ -715,10 +714,10 @@ const ReportBacktest: React.FC = () => {
               onChange={(e) => setAnalysisDateFrom(e.target.value)}
               onKeyDown={handleKeyDown}
               disabled={isRunning}
-              className={`${BACKTEST_COMPACT_INPUT_CLASS} w-40 text-center tabular-nums`}
+              className={`${BACKTEST_COMPACT_INPUT_CLASS} tabular-nums`}
             />
           </div>
-          <div className="flex items-center gap-2 whitespace-nowrap">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <span className="text-xs text-muted-text">{text.endDate}</span>
             <input
               type="date"
@@ -727,45 +726,41 @@ const ReportBacktest: React.FC = () => {
               onChange={(e) => setAnalysisDateTo(e.target.value)}
               onKeyDown={handleKeyDown}
               disabled={isRunning}
-              className={`${BACKTEST_COMPACT_INPUT_CLASS} w-40 text-center tabular-nums`}
+              className={`${BACKTEST_COMPACT_INPUT_CLASS} tabular-nums`}
             />
           </div>
-          <button
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
+            aria-pressed={isNextDayValidation}
             onClick={handleShowNextDay}
             disabled={isLoadingResults || isLoadingPerf}
-            className={`backtest-force-btn ${isNextDayValidation ? 'active' : ''}`}
+            className="gap-1.5 text-xs aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-primary"
           >
-            <span className="dot" />
+            {isNextDayValidation && <Check className="size-3.5" aria-hidden="true" />}
             {text.oneDayValidation}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => setForceRerun(!forceRerun)}
             disabled={isRunning}
-            className={`backtest-force-btn ${forceRerun ? 'active' : ''}`}
+            aria-pressed={forceRerun}
+            className="gap-1.5 text-xs aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-primary"
           >
-            <span className="dot" />
+            {forceRerun && <Check className="size-3.5" aria-hidden="true" />}
             {text.forceRerun}
-          </button>
-          <button
-            type="button"
-            onClick={handleRun}
-            disabled={isRunning}
-            className="btn-primary flex items-center gap-1.5 whitespace-nowrap"
-          >
-            {isRunning ? (
-              <>
-                <svg className="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                </svg>
-                {text.running}
-              </>
-            ) : (
-              text.runBacktest
-            )}
-          </button>
+          </Button>
+          <p className="order-last basis-full text-xs leading-5 text-muted-foreground md:order-none md:mx-2 md:flex-1 md:basis-48">
+            {isNextDayValidation ? text.oneDayModeDescription : text.windowModeDescription}
+          </p>
+          <Button type="button" onClick={handleRun} disabled={isRunning} className="ml-auto max-[440px]:w-full">
+            {isRunning ? text.running : text.runBacktest}
+          </Button>
         </div>
         {runResult && (
           <div className="mt-2 max-w-4xl">
@@ -775,17 +770,11 @@ const ReportBacktest: React.FC = () => {
         {runError && (
           <ApiErrorAlert error={runError} className="mt-2 max-w-4xl" />
         )}
-        <p className="mt-2 text-xs text-muted-text">
-          {isNextDayValidation
-            ? text.oneDayModeDescription
-            : text.windowModeDescription}
-        </p>
       </header>
 
-      {/* Main content */}
-      <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-3 lg:flex-row">
-        {/* Left sidebar - Performance */}
-        <div className="flex max-h-[38vh] flex-col gap-3 overflow-y-auto lg:max-h-none lg:w-60 lg:flex-shrink-0">
+      {pageError && <ApiErrorAlert error={pageError} />}
+      <div className={overallPerf && !stockPerf ? 'grid items-start gap-4 lg:grid-cols-[14rem_minmax(0,1fr)]' : 'grid gap-4'}>
+        <div className={stockPerf ? 'grid min-w-0 gap-3 md:grid-cols-2' : 'min-w-0'}>
           {isLoadingPerf ? (
             <div className="flex items-center justify-center py-8">
               <div className="backtest-spinner sm" />
@@ -805,307 +794,283 @@ const ReportBacktest: React.FC = () => {
           )}
         </div>
 
-        {/* Right content - Results table */}
-        <section className="min-h-0 flex-1 overflow-y-auto">
-          {pageError ? (
-            <ApiErrorAlert error={pageError} className="mb-3" />
-          ) : null}
-          {!isLoadingPerf && (overallPerf || stockPerf) ? (
-            <BacktestQuantInsights
-              overallPerf={overallPerf}
-              stockPerf={stockPerf}
-              language={language}
-            />
-          ) : null}
-          {isLoadingResults ? (
-            <div className="flex flex-col items-center justify-center h-64">
-              <div className="backtest-spinner md" />
-              <p className="mt-3 text-secondary-text text-sm">{text.loadingResults}</p>
+        {!isLoadingPerf && (overallPerf || stockPerf) ? (
+          <BacktestQuantInsights overallPerf={overallPerf} stockPerf={stockPerf} language={language} />
+        ) : null}
+      </div>
+
+      <section className="min-w-0">
+        {isLoadingResults ? (
+          <div className="flex flex-col items-center justify-center h-64">
+            <div className="backtest-spinner md" />
+            <p className="mt-3 text-secondary-text text-sm">{text.loadingResults}</p>
+          </div>
+        ) : results.length === 0 ? (
+          <EmptyState
+            title={text.noResultsTitle}
+            description={text.noResultsDescription}
+            className="backtest-empty-state border-dashed"
+            icon={(
+              <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+              </svg>
+            )}
+          />
+        ) : (
+          <div className="animate-fade-in">
+            <div className="backtest-table-toolbar">
+              <div className="backtest-table-toolbar-meta">
+                <h2 className="text-base font-semibold">{isNextDayValidation ? text.nextDayValidation : text.resultSet}</h2>
+                <span className="text-xs text-secondary-text">
+                  {appliedFilters.code ? formatUiText(text.filteredStock, { code: appliedFilters.code }) : text.allStocks}
+                  {effectiveWindowDays ? ` · ${formatUiText(text.dayWindow, { days: effectiveWindowDays })}` : ''}
+                  {appliedFilters.phase !== 'all' ? ` · ${phaseFilterOptions.find((item) => item.value === appliedFilters.phase)?.label ?? appliedFilters.phase}` : ''}
+                  {appliedFilters.analysisDateFrom ? ` · ${formatUiText(text.fromDate, { date: appliedFilters.analysisDateFrom })}` : ''}
+                  {appliedFilters.analysisDateTo ? ` · ${formatUiText(text.toDate, { date: appliedFilters.analysisDateTo })}` : ''}
+                </span>
+              </div>
+              <span className="backtest-table-scroll-hint lg:hidden">{text.scrollHint}</span>
             </div>
-          ) : results.length === 0 ? (
-            <EmptyState
-              title={text.noResultsTitle}
-              description={text.noResultsDescription}
-              className="backtest-empty-state border-dashed"
-              icon={(
-                <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                </svg>
-              )}
-            />
-          ) : (
-            <div className="animate-fade-in">
-              <div className="backtest-table-toolbar">
-                <div className="backtest-table-toolbar-meta">
-                  <span className="label-uppercase">{isNextDayValidation ? text.nextDayValidation : text.resultSet}</span>
-                  <span className="text-xs text-secondary-text">
-                    {appliedFilters.code ? formatUiText(text.filteredStock, { code: appliedFilters.code }) : text.allStocks}
-                    {effectiveWindowDays ? ` · ${formatUiText(text.dayWindow, { days: effectiveWindowDays })}` : ''}
-                    {appliedFilters.phase !== 'all' ? ` · ${phaseFilterOptions.find((item) => item.value === appliedFilters.phase)?.label ?? appliedFilters.phase}` : ''}
-                    {appliedFilters.analysisDateFrom ? ` · ${formatUiText(text.fromDate, { date: appliedFilters.analysisDateFrom })}` : ''}
-                    {appliedFilters.analysisDateTo ? ` · ${formatUiText(text.toDate, { date: appliedFilters.analysisDateTo })}` : ''}
-                  </span>
-                </div>
-                <span className="backtest-table-scroll-hint">{text.scrollHint}</span>
-              </div>
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-surface-elevated/35 px-3 py-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 text-[11px] text-muted-text">{qt.outcomeFilterLabel}:</span>
-                  {(
-                    [
-                      ['all', qt.filterAll],
-                      ['win', qt.filterWin],
-                      ['loss', qt.filterLoss],
-                      ['neutral', qt.filterNeutral],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setOutcomeFilter(key)}
-                      aria-pressed={outcomeFilter === key}
-                      className={`rounded-lg border px-2 py-1 text-xs transition-colors ${
-                        outcomeFilter === key
-                          ? 'border-primary/50 bg-primary/15 text-primary font-medium'
-                          : 'border-white/10 bg-transparent text-secondary-text hover:border-white/25'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  <span className="ml-1 font-mono text-[11px] text-muted-text">
-                    ({outcomeCounts.win}/{outcomeCounts.loss}/{outcomeCounts.neutral})
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-muted-text">{qt.sortLabel}</span>
-                  <select
-                    aria-label={qt.sortLabel}
-                    value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-                    className={`${BACKTEST_COMPACT_INPUT_CLASS} h-8 w-36 py-1 text-xs`}
-                  >
-                    <option value="default">{qt.sortDefault}</option>
-                    <option value="sim_desc">{qt.sortSimDesc}</option>
-                    <option value="sim_asc">{qt.sortSimAsc}</option>
-                    <option value="stock_desc">{qt.sortStockDesc}</option>
-                  </select>
-                </div>
-              </div>
-              {filteredSortedResults.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 bg-surface-elevated/30 py-10 text-xs text-muted-text">
-                  <span>{qt.noFilteredRows}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOutcomeFilter('all');
-                      setSortBy('default');
-                    }}
-                    className="btn-secondary px-3 py-1 text-xs"
-                  >
-                    {qt.resetLocalFilter}
-                  </button>
-                </div>
-              ) : (
-                <div className="backtest-table-wrapper">
-                  <table className="backtest-table min-w-[900px] w-full text-sm">
-                    <thead className="backtest-table-head">
-                      <tr className="text-left">
-                        <th className="backtest-table-head-cell">{text.stock}</th>
-                        <th className="backtest-table-head-cell">{text.analysisDate}</th>
-                        <th className="backtest-table-head-cell">{text.phase}</th>
-                        <th className="backtest-table-head-cell">{text.aiPrediction}</th>
-                        <th className="backtest-table-head-cell">
-                          {showNextDayActualColumns ? text.actualPerformance : text.windowReturn}
-                        </th>
-                        <th className="backtest-table-head-cell">
-                          {showNextDayActualColumns ? text.accuracy : text.directionMatch}
-                        </th>
-                        <th className="backtest-table-head-cell">{text.result}</th>
-                        <th className="backtest-table-head-cell">{text.status}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredSortedResults.map((row) => {
-                        const actionLabel = getDecisionActionLabel(row.action, row.actionLabel, null, null, actionLabels);
-                        const predictionParts = [actionLabel, row.trendPrediction, row.operationAdvice]
-                          .filter((part): part is string => Boolean(part));
-                        const isExpanded = Boolean(expandedIds[row.analysisHistoryId]);
-                        const entryBasis = row.simulatedEntryPrice && row.simulatedEntryPrice > 0
-                          ? row.simulatedEntryPrice
-                          : row.startPrice;
-                        const mfePct = entryBasis && entryBasis > 0 && row.maxHigh != null
-                          ? ((row.maxHigh - entryBasis) / entryBasis) * 100
-                          : null;
-                        const maePct = entryBasis && entryBasis > 0 && row.minLow != null
-                          ? ((row.minLow - entryBasis) / entryBasis) * 100
-                          : null;
-                        const exitReasonLabel = row.simulatedExitReason
-                          ? (qt.exitReasons[row.simulatedExitReason] ?? row.simulatedExitReason)
-                          : '--';
-                        const hitDetailParts = [
-                          row.firstHit ? (qt.exitReasons[row.firstHit] ?? row.firstHit) : null,
-                          row.firstHitDate || null,
-                          row.firstHitTradingDays != null
-                            ? formatUiText(qt.daysUnit, { days: row.firstHitTradingDays })
-                            : null,
-                        ].filter(Boolean);
-
-                        return (
-                          <Fragment key={row.analysisHistoryId}>
-                            <tr className="backtest-table-row">
-                              <td className="backtest-table-cell backtest-table-code">
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleRowExpand(row.analysisHistoryId)}
-                                    aria-expanded={isExpanded}
-                                    aria-label={isExpanded ? qt.collapseDetailAria : qt.expandDetailAria}
-                                    className="rounded-md p-1 text-muted-text transition-colors hover:bg-white/10 hover:text-foreground"
-                                  >
-                                    {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                                  </button>
-                                  <div className="flex flex-col">
-                                    <span>{row.code}</span>
-                                    <span className="text-xs text-muted-text">{row.stockName || '--'}</span>
-                                  </div>
-                                </div>
-                              </td>
-                              <td className="backtest-table-cell text-secondary-text">{row.analysisDate || '--'}</td>
-                              <td className="backtest-table-cell text-secondary-text">{phaseLabel(row, language)}</td>
-                              <td className="backtest-table-cell max-w-[220px] text-foreground">
-                                {predictionParts.length ? (
-                                  <Tooltip
-                                    content={predictionParts.join(' / ')}
-                                    focusable
-                                  >
-                                    <div className="flex flex-col gap-1">
-                                      <span className="block truncate">{actionLabel || row.trendPrediction || '--'}</span>
-                                      {actionLabel && row.trendPrediction && (
-                                        <span className="block truncate text-xs text-secondary-text">{row.trendPrediction}</span>
-                                      )}
-                                      {row.operationAdvice && (
-                                        <span className="block truncate text-xs text-secondary-text">{row.operationAdvice}</span>
-                                      )}
-                                    </div>
-                                  </Tooltip>
-                                ) : (
-                                  '--'
-                                )}
-                              </td>
-                              <td className="backtest-table-cell">
-                                <div className="flex items-center gap-2">
-                                  {actualMovementBadge(row.actualMovement, language)}
-                                  <span className={
-                                    row.actualReturnPct != null
-                                      ? row.actualReturnPct > 0 ? 'text-success' : row.actualReturnPct < 0 ? 'text-danger' : 'text-secondary-text'
-                                      : 'text-muted-text'
-                                  }>
-                                    {pct(row.actualReturnPct)}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="backtest-table-cell">
-                                <span className="flex items-center gap-2">
-                                  {boolIcon(row.directionCorrect, text)}
-                                  <span className="text-muted-text">
-                                    {row.directionExpected ? labelFromMap(row.directionExpected, BACKTEST_DIRECTION_EXPECTED_LABELS[language]) : ''}
-                                  </span>
-                                </span>
-                              </td>
-                              <td className="backtest-table-cell">{outcomeBadge(row.outcome, language)}</td>
-                              <td className="backtest-table-cell">{statusBadge(row.evalStatus, language)}</td>
-                            </tr>
-                            {isExpanded && (
-                              <tr className="bg-surface-elevated/45">
-                                <td colSpan={8} className="border-b border-white/10 px-4 py-3 text-xs">
-                                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                                    <span className="font-semibold text-foreground">{qt.replayTitle}</span>
-                                    <a
-                                      href={buildWorkspaceReportHref(row)}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-primary/35 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20"
-                                    >
-                                      {qt.openReportAction}
-                                      <ExternalLink className="h-3 w-3" />
-                                    </a>
-                                  </div>
-                                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                                    <div>
-                                      <div className="text-[11px] text-muted-text">{qt.simEntryExit}</div>
-                                      <div className="mt-0.5 font-mono text-foreground">
-                                        {row.simulatedEntryPrice == null && row.simulatedExitPrice == null
-                                          ? '--'
-                                          : `${fmtPrice(row.simulatedEntryPrice)} → ${fmtPrice(row.simulatedExitPrice)}`}
-                                      </div>
-                                    </div>
-                                    <div>
-                                      <div className="text-[11px] text-muted-text">{qt.exitReason}</div>
-                                      <div className="mt-0.5 text-foreground">{exitReasonLabel}</div>
-                                    </div>
-                                    <div>
-                                      <div className="text-[11px] text-muted-text">{qt.simReturn}</div>
-                                      <div className={`mt-0.5 font-mono font-semibold ${
-                                        (row.simulatedReturnPct ?? 0) > 0
-                                          ? 'text-success'
-                                          : (row.simulatedReturnPct ?? 0) < 0
-                                            ? 'text-danger'
-                                            : 'text-foreground'
-                                      }`}>
-                                        {fmtSignedPct(row.simulatedReturnPct)}
-                                      </div>
-                                    </div>
-                                    <div>
-                                      <div className="text-[11px] text-muted-text">{qt.riskTargets}</div>
-                                      <div className="mt-0.5 font-mono text-foreground">
-                                        {fmtPrice(row.stopLoss)} / {fmtPrice(row.takeProfit)}
-                                      </div>
-                                    </div>
-                                    <div>
-                                      <div className="text-[11px] text-muted-text">{qt.firstHitDetail}</div>
-                                      <div className="mt-0.5 text-foreground">
-                                        {hitDetailParts.length > 0 ? hitDetailParts.join(' · ') : '--'}
-                                      </div>
-                                    </div>
-                                    <div>
-                                      <div className="text-[11px] text-muted-text">{qt.excursionRange}</div>
-                                      <div className="mt-0.5 font-mono text-foreground">
-                                        {fmtPrice(row.maxHigh)} / {fmtPrice(row.minLow)}
-                                        {(mfePct != null || maePct != null) && (
-                                          <span className="ml-1 text-[11px] text-muted-text">
-                                            ({fmtSignedPct(mfePct)} / {fmtSignedPct(maePct)})
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </div>
-                                </td>
-                              </tr>
-                            )}
-                          </Fragment>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {/* Pagination */}
-              <div className="mt-4">
-                <Pagination
-                  currentPage={currentPage}
-                  totalPages={totalPages}
-                  onPageChange={handlePageChange}
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] text-muted-text">{qt.outcomeFilterLabel}:</span>
+                <SegmentedControl
+                  label={qt.outcomeFilterLabel}
+                  value={outcomeFilter}
+                  onChange={setOutcomeFilter}
+                  className="flex-wrap [&>button]:flex-none [&>button]:px-2 [&>button]:text-xs"
+                  options={[
+                    { key: 'all', label: qt.filterAll },
+                    { key: 'win', label: qt.filterWin },
+                    { key: 'loss', label: qt.filterLoss },
+                    { key: 'neutral', label: qt.filterNeutral },
+                  ]}
                 />
+                <span className="ml-1 font-mono text-[11px] text-muted-text">
+                  ({outcomeCounts.win}/{outcomeCounts.loss}/{outcomeCounts.neutral})
+                </span>
               </div>
-
-              <p className="text-xs text-muted-text text-center mt-2">
-                {formatUiText(text.totalPage, { total: totalResults, page: currentPage, pages: Math.max(totalPages, 1) })}
-              </p>
+              <div className="flex items-center gap-2">
+                <span className="whitespace-nowrap text-xs text-muted-foreground">{qt.sortLabel}</span>
+                <select
+                  aria-label={qt.sortLabel}
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                  className="input-surface input-focus-glow h-9 w-36 rounded-lg border px-2 text-xs"
+                >
+                  <option value="default">{qt.sortDefault}</option>
+                  <option value="sim_desc">{qt.sortSimDesc}</option>
+                  <option value="sim_asc">{qt.sortSimAsc}</option>
+                  <option value="stock_desc">{qt.sortStockDesc}</option>
+                </select>
+              </div>
             </div>
-          )}
-        </section>
-      </main>
-    </div>
+            {filteredSortedResults.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-surface-elevated/30 py-10 text-xs text-muted-text">
+                <span>{qt.noFilteredRows}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOutcomeFilter('all');
+                    setSortBy('default');
+                  }}
+                  className="btn-secondary px-3 py-1 text-xs"
+                >
+                  {qt.resetLocalFilter}
+                </button>
+              </div>
+            ) : (
+              <Table aria-label={isNextDayValidation ? text.nextDayValidation : text.resultSet} containerClassName="rounded-xl border border-border bg-card" className="min-w-[900px] w-full">
+                <TableHeader>
+                  <TableRow className="text-left">
+                    <TableHead scope="col">{text.stock}</TableHead>
+                    <TableHead scope="col">{text.analysisDate}</TableHead>
+                    <TableHead scope="col">{text.phase}</TableHead>
+                    <TableHead scope="col">{text.aiPrediction}</TableHead>
+                    <TableHead scope="col" className="text-right">
+                      {showNextDayActualColumns ? text.actualPerformance : text.windowReturn}
+                    </TableHead>
+                    <TableHead scope="col" className="text-right">
+                      {showNextDayActualColumns ? text.accuracy : text.directionMatch}
+                    </TableHead>
+                    <TableHead scope="col" className="text-right">{text.result}</TableHead>
+                    <TableHead scope="col" className="text-right">{text.status}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredSortedResults.map((row) => {
+                    const actionLabel = getDecisionActionLabel(row.action, row.actionLabel, null, null, actionLabels);
+                    const predictionParts = [...new Set(
+                      [actionLabel, row.trendPrediction, row.operationAdvice]
+                        .map(part => part?.trim())
+                        .filter((part): part is string => Boolean(part)),
+                    )];
+                    const isExpanded = Boolean(expandedIds[row.analysisHistoryId]);
+                    const entryBasis = row.simulatedEntryPrice && row.simulatedEntryPrice > 0
+                      ? row.simulatedEntryPrice
+                      : row.startPrice;
+                    const mfePct = entryBasis && entryBasis > 0 && row.maxHigh != null
+                      ? ((row.maxHigh - entryBasis) / entryBasis) * 100
+                      : null;
+                    const maePct = entryBasis && entryBasis > 0 && row.minLow != null
+                      ? ((row.minLow - entryBasis) / entryBasis) * 100
+                      : null;
+                    const exitReasonLabel = row.simulatedExitReason
+                      ? (qt.exitReasons[row.simulatedExitReason] ?? row.simulatedExitReason)
+                      : '--';
+                    const hitDetailParts = [
+                      row.firstHit ? (qt.exitReasons[row.firstHit] ?? row.firstHit) : null,
+                      row.firstHitDate || null,
+                      row.firstHitTradingDays != null
+                        ? formatUiText(qt.daysUnit, { days: row.firstHitTradingDays })
+                        : null,
+                    ].filter(Boolean);
+
+                    return (
+                      <Fragment key={row.analysisHistoryId}>
+                        <TableRow className="even:bg-muted/20">
+                          <TableCell className="font-mono font-semibold text-primary">
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => toggleRowExpand(row.analysisHistoryId)}
+                                aria-expanded={isExpanded}
+                                aria-label={isExpanded ? qt.collapseDetailAria : qt.expandDetailAria}
+                                className="rounded-md p-1 text-muted-text transition-colors hover:bg-white/10 hover:text-foreground"
+                              >
+                                {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                              </button>
+                              <div className="flex flex-col">
+                                <span>{row.code}</span>
+                                <span className="text-xs text-muted-text">{row.stockName || '--'}</span>
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-secondary-text">{row.analysisDate || '--'}</TableCell>
+                          <TableCell className="text-secondary-text">{phaseLabel(row, language)}</TableCell>
+                          <TableCell className="whitespace-normal max-w-[220px] text-foreground">
+                            {predictionParts.length ? (
+                              <Tooltip
+                                content={predictionParts.join(' / ')}
+                                focusable
+                              >
+                                <div className="flex flex-col gap-1">
+                                  {predictionParts.map((part, index) => (
+                                    <span key={part} className={index === 0 ? 'truncate font-medium' : 'truncate text-xs text-secondary-text'}>
+                                      {part}
+                                    </span>
+                                  ))}
+                                </div>
+                              </Tooltip>
+                            ) : (
+                              '--'
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex items-center justify-end gap-2">
+                              {actualMovementBadge(row.actualMovement, language)}
+                              <span className={
+                                row.actualReturnPct != null
+                                  ? row.actualReturnPct > 0 ? 'text-price-up' : row.actualReturnPct < 0 ? 'text-price-down' : 'text-secondary-text'
+                                  : 'text-muted-text'
+                              }>
+                                {pct(row.actualReturnPct)}
+                              </span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <span className="flex items-center justify-end gap-2">
+                              {boolIcon(row.directionCorrect, text)}
+                              <span className="text-muted-text">
+                                {row.directionExpected ? labelFromMap(row.directionExpected, BACKTEST_DIRECTION_EXPECTED_LABELS[language]) : ''}
+                              </span>
+                            </span>
+                          </TableCell>
+                          <TableCell className="text-right">{outcomeBadge(row.outcome, language)}</TableCell>
+                          <TableCell className="text-right">{statusBadge(row.evalStatus, language)}</TableCell>
+                        </TableRow>
+                        {isExpanded && (
+                          <TableRow className="bg-surface-elevated/45">
+                            <TableCell colSpan={8} className="whitespace-normal border-b border-border px-4 py-3 text-xs">
+                              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold text-foreground">{qt.replayTitle}</span>
+                                <a
+                                  href={buildWorkspaceReportHref(row)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-primary/35 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20"
+                                >
+                                  {qt.openReportAction}
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              </div>
+                              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                                <div>
+                                  <div className="text-[11px] text-muted-text">{qt.simEntryExit}</div>
+                                  <div className="mt-0.5 font-mono text-foreground">
+                                    {row.simulatedEntryPrice == null && row.simulatedExitPrice == null
+                                      ? '--'
+                                      : `${fmtPrice(row.simulatedEntryPrice)} → ${fmtPrice(row.simulatedExitPrice)}`}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[11px] text-muted-text">{qt.exitReason}</div>
+                                  <div className="mt-0.5 text-foreground">{exitReasonLabel}</div>
+                                </div>
+                                <div>
+                                  <div className="text-[11px] text-muted-text">{qt.simReturn}</div>
+                                  <div className={`mt-0.5 font-mono font-semibold ${getPnlToneClass(row.simulatedReturnPct)}`}>
+                                    {formatPriceChange(row.simulatedReturnPct)}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[11px] text-muted-text">{qt.riskTargets}</div>
+                                  <div className="mt-0.5 font-mono text-foreground">
+                                    {fmtPrice(row.stopLoss)} / {fmtPrice(row.takeProfit)}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[11px] text-muted-text">{qt.firstHitDetail}</div>
+                                  <div className="mt-0.5 text-foreground">
+                                    {hitDetailParts.length > 0 ? hitDetailParts.join(' · ') : '--'}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[11px] text-muted-text">{qt.excursionRange}</div>
+                                  <div className="mt-0.5 font-mono text-foreground">
+                                    {fmtPrice(row.maxHigh)} / {fmtPrice(row.minLow)}
+                                    {(mfePct != null || maePct != null) && (
+                                      <span className="ml-1 text-[11px] text-muted-text">
+                                        ({formatPriceChange(mfePct)} / {formatPriceChange(maePct)})
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            )}
+
+            {/* Pagination */}
+            <div className="mt-4">
+              <Pagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                onPageChange={handlePageChange}
+              />
+            </div>
+
+            <p className="text-xs text-muted-text text-center mt-2">
+              {formatUiText(text.totalPage, { total: totalResults, page: currentPage, pages: Math.max(totalPages, 1) })}
+            </p>
+          </div>
+        )}
+      </section>
+    </AppPage>
   );
 };
 

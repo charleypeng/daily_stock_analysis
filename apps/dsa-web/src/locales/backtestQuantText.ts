@@ -19,6 +19,7 @@ export interface BacktestQuantText {
   streakRecord: string;
   sampleTrades: string;
   equityCurveTitle: string;
+  inspectEquity: string;
   equityCurveStart: string;
   equityCurveLatest: string;
   exitBreakdownTitle: string;
@@ -77,6 +78,7 @@ export const BACKTEST_QUANT_TEXT: Record<UiLanguage, BacktestQuantText> = {
     equityCurveTitle: '策略顺序模拟净值曲线',
     equityCurveStart: '起点 0.0%',
     equityCurveLatest: '最新',
+    inspectEquity: '逐点查看模拟净值',
     exitBreakdownTitle: '模拟离场分布',
     adviceBreakdownTitle: '按操作建议胜率分布',
     legacyMetricsHint: '当前汇总缺少扩展量化指标，勾选“强制重跑”可重算完整风险比率与净值曲线。',
@@ -153,6 +155,7 @@ export const BACKTEST_QUANT_TEXT: Record<UiLanguage, BacktestQuantText> = {
     equityCurveTitle: 'Chronological Simulated Equity Curve',
     equityCurveStart: 'Start 0.0%',
     equityCurveLatest: 'Latest',
+    inspectEquity: 'Explore equity by sample',
     exitBreakdownTitle: 'Exit Mechanism Breakdown',
     adviceBreakdownTitle: 'Win Rate by Advice Category',
     legacyMetricsHint: 'Extended quant telemetry is unavailable for this cached summary. Enable "Force rerun" to recompute full risk ratios and the equity curve.',

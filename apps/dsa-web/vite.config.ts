@@ -227,6 +227,7 @@ export const createViteConfig = (
 
   return {
     ...(forceSameOriginApi ? { envDir: false as const } : {}),
+    resolve: { alias: { '@': path.resolve(frontendDir, 'src') } },
     define: {
       __APP_PACKAGE_VERSION__: JSON.stringify(appVersion),
       __APP_REVISION__: JSON.stringify(appRevision),
@@ -257,6 +258,7 @@ export const createViteConfig = (
       // 打包输出到项目根目录的 static 文件夹
       outDir: path.resolve(__dirname, '../../static'),
       emptyOutDir: true,
+      license: { fileName: 'dependency-licenses.txt' },
       rollupOptions: {
         output: {
           manualChunks: getVendorChunkName,

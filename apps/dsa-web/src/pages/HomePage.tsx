@@ -1,25 +1,20 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  BarChart3,
-  FileText,
-  SlidersHorizontal,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { SlidersHorizontal, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { getParsedApiError, type ParsedApiError } from '../api/error';
 import { analysisApi, DuplicateTaskError } from '../api/analysis';
 import { historyApi } from '../api/history';
 import { agentApi, type SkillInfo } from '../api/agent';
 import { systemConfigApi } from '../api/systemConfig';
-import { ApiErrorAlert, Button, Drawer, EmptyState, InlineAlert } from '../components/common';
+import { ApiErrorAlert, Button, Drawer, InlineAlert } from '../components/common';
 import { DashboardStateBlock } from '../components/dashboard';
-import { StockAutocomplete } from '../components/StockAutocomplete';
+import { ResearchStart } from '../components/dashboard/ResearchStart';
+import { AnalysisToolbar } from '../components/dashboard/AnalysisToolbar';
+import { ReportActions } from '../components/report/ReportActions';
 import { StockHistoryTrendDrawer } from '../components/history';
 import { ReportMarkdownDrawer } from '../components/report/ReportMarkdownDrawer';
 import { MarketReviewReportView } from '../components/report/MarketReviewReportView';
-import { MarketReviewRegionSelector } from '../components/market-review/MarketReviewRegionSelector';
 import { ReportSummary } from '../components/report/ReportSummary';
 import { StrategyPickerMenu } from '../components/strategy';
 import { RunFlowPanel } from '../components/run-flow';
@@ -1117,6 +1112,9 @@ const HomePage: React.FC = () => {
       .map((check) => check.title);
     return requiredNeedsAction.slice(0, 3).join(uiLanguage === 'en' ? ', ' : '、');
   }, [setupStatus, uiLanguage]);
+  const setupMessage = setupMissingLabels
+    ? t('home.setupMissingWithLabels', { labels: setupMissingLabels })
+    : t('home.setupMissingGeneric');
 
   const handleCompletedTaskDataRefreshStarted = useCallback((task: TaskInfo) => {
     if (task.reportType === 'market_review') {
@@ -2881,125 +2879,66 @@ const HomePage: React.FC = () => {
   return (
     <div
       data-testid="home-dashboard"
-      className="flex h-[calc(100vh-5rem)] w-full flex-col overflow-hidden md:flex-row sm:h-[calc(100vh-5.5rem)] lg:h-[calc(100vh-2rem)]"
+      className="flex h-[var(--workspace-height)] w-full flex-col overflow-hidden md:flex-row px-3 py-[var(--report-gap)] sm:px-4"
     >
-      <div className="flex-1 flex flex-col min-h-0 min-w-0 max-w-full lg:max-w-6xl mx-auto w-full">
-        <header className="relative z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible px-3 py-3 md:px-4 md:py-4">
-          <div className="flex min-w-0 flex-1 flex-col gap-2.5 md:flex-row md:items-center">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div className="mx-auto flex min-h-0 w-full min-w-0 flex-1 flex-col">
+        <AnalysisToolbar
+          query={query}
+          invalid={Boolean(localizedInputError)}
+          onQueryChange={(value) => {
+            cancelPendingDeepLink({ keepEmptyScopeLock: true });
+            setQuery(value);
+          }}
+          onSubmit={(code, name, source) => handleSubmitAnalysis(code, name, source)}
+          onAnalyze={() => handleSubmitAnalysis()}
+          analyzing={isAnalyzing}
+          notify={notify}
+          onNotifyChange={setNotify}
+          regions={{ value: marketReviewRegionOverride, onChange: setMarketReviewRegionOverride }}
+          onReview={() => void handleTriggerMarketReview()}
+          reviewing={isSubmittingMarketReview}
+          onOpenHistory={() => setSidebarOpen(true)}
+        >
+          {analysisSkills.length > 0 ? (
+            <div ref={strategyMenuRef} className="shrink-0 sm:relative">
               <button
-                onClick={() => setSidebarOpen(true)}
-                className="md:hidden -ml-1 flex-shrink-0 rounded-lg p-1.5 text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
-                aria-label={t('home.historyButton')}
+                ref={strategyButtonRef}
+                id="strategy-menu-button"
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={strategyMenuOpen}
+                aria-controls={strategyMenuOpen ? 'strategy-menu' : undefined}
+                onClick={handleStrategyButtonClick}
+                onKeyDown={handleStrategyButtonKeyDown}
+                disabled={isAnalyzing}
+                className="home-surface-button flex h-10 max-w-[6rem] items-center gap-1.5 rounded-lg px-2.5 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60 sm:max-w-[9rem]"
               >
-                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-                </svg>
+                <SlidersHorizontal className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
+                <span className="max-sm:sr-only truncate">{selectedStrategy?.name || t('home.strategy')}</span>
               </button>
-              <div className="relative min-w-0 flex-1">
-                <StockAutocomplete
-                  value={query}
-                  onChange={(nextQuery) => {
-                    cancelPendingDeepLink({ keepEmptyScopeLock: true });
-                    setQuery(nextQuery);
+              {strategyMenuOpen ? (
+                <StrategyPickerMenu
+                  options={strategyOptions}
+                  selectedId={selectedStrategyId}
+                  language={uiLanguage}
+                  onSelect={selectStrategy}
+                  onClose={() => closeStrategyMenu(true)}
+                  onTabClose={() => {
+                    setStrategyMenuOpen(false);
+                    setStrategyInitialFocus(null);
                   }}
-                  onSubmit={(stockCode, stockName, selectionSource) => {
-                    handleSubmitAnalysis(stockCode, stockName, selectionSource);
-                  }}
-                  placeholder={t('home.placeholder')}
-                  disabled={isAnalyzing}
-                  className={localizedInputError ? 'border-danger/50' : undefined}
+                  initialFocusTarget={strategyInitialFocus}
+                  menuId="strategy-menu"
+                  labelledBy="strategy-menu-button"
+                  className="absolute right-0 top-11 z-[120] max-h-[calc(100dvh-8rem)] overflow-y-auto overscroll-contain max-sm:max-w-full"
                 />
-              </div>
-              {analysisSkills.length > 0 ? (
-                <div ref={strategyMenuRef} className="relative flex-shrink-0">
-                  <button
-                    ref={strategyButtonRef}
-                    id="strategy-menu-button"
-                    type="button"
-                    aria-haspopup="menu"
-                    aria-expanded={strategyMenuOpen}
-                    aria-controls={strategyMenuOpen ? 'strategy-menu' : undefined}
-                    onClick={handleStrategyButtonClick}
-                    onKeyDown={handleStrategyButtonKeyDown}
-                    disabled={isAnalyzing}
-                    className="home-surface-button flex h-10 max-w-[8.5rem] items-center gap-1.5 rounded-xl px-3 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60 sm:max-w-[11rem]"
-                  >
-                    <SlidersHorizontal className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
-                    <span className="truncate">{selectedStrategy?.name || t('home.strategy')}</span>
-                  </button>
-                  {strategyMenuOpen ? (
-                    <StrategyPickerMenu
-                      options={strategyOptions}
-                      selectedId={selectedStrategyId}
-                      language={uiLanguage}
-                      onSelect={selectStrategy}
-                      onClose={() => closeStrategyMenu(true)}
-                      onTabClose={() => {
-                        setStrategyMenuOpen(false);
-                        setStrategyInitialFocus(null);
-                      }}
-                      initialFocusTarget={strategyInitialFocus}
-                      menuId="strategy-menu"
-                      labelledBy="strategy-menu-button"
-                      className="absolute right-0 top-11 z-[120]"
-                    />
-                  ) : null}
-                </div>
               ) : null}
             </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-              <MarketReviewRegionSelector
-                value={marketReviewRegionOverride}
-                disabled={isSubmittingMarketReview}
-                onChange={setMarketReviewRegionOverride}
-              />
-              <label className="flex h-10 flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-subtle bg-surface/60 px-3 text-xs text-secondary-text select-none transition-colors hover:border-subtle-hover hover:text-foreground has-disabled:cursor-not-allowed has-disabled:opacity-50">
-                <input
-                  type="checkbox"
-                  checked={notify}
-                  disabled={isSubmittingMarketReview}
-                  onChange={(e) => setNotify(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-border accent-primary"
-                />
-                {t('home.notify')}
-              </label>
-              <Button
-                type="button"
-                variant="secondary"
-                size="md"
-                isLoading={isSubmittingMarketReview}
-                loadingText={t('home.submitMarketReview')}
-                onClick={() => void handleTriggerMarketReview()}
-                className="h-10 flex-1 whitespace-nowrap md:flex-none"
-              >
-                <BarChart3 className="h-4 w-4" aria-hidden="true" />
-                {t('home.marketReview')}
-              </Button>
-              <button
-                type="button"
-                onClick={() => handleSubmitAnalysis()}
-                disabled={!query || isAnalyzing}
-                className="btn-primary flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap md:flex-none"
-              >
-                {isAnalyzing ? (
-                  <>
-                    <svg className="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                    </svg>
-                    {t('home.analyzing')}
-                  </>
-                ) : (
-                  t('home.analyze')
-                )}
-              </button>
-            </div>
-          </div>
-        </header>
+          ) : null}
+        </AnalysisToolbar>
 
         {localizedInputError || (localizedDuplicateError && duplicateBannerVisible) ? (
-          <div className="px-3 pb-2 md:px-4">
+          <div className="pb-3">
             {localizedInputError ? (
               <InlineAlert
                 variant="danger"
@@ -3029,16 +2968,12 @@ const HomePage: React.FC = () => {
           </div>
         ) : null}
 
-        {setupNeedsAction ? (
-          <div className="px-3 pb-2 md:px-4">
+        {setupNeedsAction && (selectedReport || marketReviewReport) ? (
+          <div className="pb-3">
             <InlineAlert
               variant="warning"
               title={t('home.setupIncomplete')}
-              message={
-                setupMissingLabels
-                  ? t('home.setupMissingWithLabels', { labels: setupMissingLabels })
-                  : t('home.setupMissingGeneric')
-              }
+              message={setupMessage}
               action={(
                 <Button
                   type="button"
@@ -3054,8 +2989,8 @@ const HomePage: React.FC = () => {
           </div>
         ) : null}
 
-        <div className="flex-1 flex min-h-0 overflow-hidden">
-          <div className="hidden min-h-0 w-64 shrink-0 flex-col overflow-hidden pl-4 pb-4 md:flex lg:w-72">
+        <div className="flex-1 flex min-h-0 overflow-hidden gap-3 sm:gap-4">
+          <div className="hidden min-h-0 w-[246px] shrink-0 flex-col overflow-hidden md:flex xl:w-[284px] 2xl:w-[304px]">
             {sidebarContent}
           </div>
 
@@ -3074,7 +3009,7 @@ const HomePage: React.FC = () => {
           <section
             ref={dashboardScrollRef}
             data-testid="home-dashboard-scroll"
-            className="flex-1 min-w-0 min-h-0 overflow-x-auto overflow-y-auto px-3 pb-4 md:px-6 touch-pan-y"
+            className="relative min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain"
           >
             {deepLinkFallbackNotice ? (
               <div className="mb-3" data-testid="deep-link-fallback-notice">
@@ -3139,74 +3074,23 @@ const HomePage: React.FC = () => {
                 <DashboardStateBlock title={t('home.loadingReport')} loading />
               </div>
             ) : !marketReviewReport && selectedReport ? (
-              <div className={isHistoryTrendOpen ? 'max-w-6xl space-y-4 pb-8' : 'max-w-4xl space-y-4 pb-8'}>
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {!isMarketReviewHistoryReport ? (
-                    <>
-                      <Button
-                        variant="home-action-ai"
-                        size="sm"
-                        disabled={isAnalyzing || selectedReport.meta.id === undefined}
-                        onClick={handleReanalyze}
-                      >
-                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                        </svg>
-                        {t('home.reanalyze')}
-                      </Button>
-                      <Button
-                        variant="home-action-ai"
-                        size="sm"
-                        disabled={selectedReport.meta.id === undefined}
-                        onClick={handleAskFollowUp}
-                      >
-                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-                        </svg>
-                        {t('home.askAi')}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      variant="home-action-ai"
-                      size="sm"
-                      disabled={isSubmittingMarketReview}
-                      isLoading={isSubmittingMarketReview}
-                      loadingText={t('home.submitMarketReview')}
-                      onClick={() => void handleTriggerMarketReview()}
-                    >
-                      <BarChart3 className="h-4 w-4" />
-                      {t('home.rerunMarketReview')}
-                    </Button>
-                  )}
-                  <Button
-                    variant="home-action-ai"
-                    size="sm"
-                    disabled={selectedReport.meta.id === undefined || isHistoryTrendUnavailable}
-                    className={isHistoryTrendOpen ? 'border-primary/70 bg-primary/15 text-primary shadow-glow-cyan' : undefined}
-                    onClick={() => {
-                      if (isHistoryTrendOpen) {
-                        closeHistoryTrend();
-                        return;
-                      }
-                      void openHistoryTrend();
-                    }}
-                  >
-                    <BarChart3 className="h-4 w-4" />
-                    {t('home.historyTrend')}
-                  </Button>
-                  <Button
-                    variant="home-action-ai"
-                    size="sm"
-                    disabled={selectedReport.meta.id === undefined}
-                    onClick={openMarkdownDrawer}
-                  >
-                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                    </svg>
-                    {t('home.fullReport')}
-                  </Button>
-                </div>
+              <div className="space-y-3">
+                <ReportActions
+                  marketReview={isMarketReviewHistoryReport}
+                  busy={isAnalyzing}
+                  reviewing={isSubmittingMarketReview}
+                  saved={selectedReport.meta.id !== undefined}
+                  trendOpen={isHistoryTrendOpen}
+                  trendUnavailable={isHistoryTrendUnavailable}
+                  onReanalyze={handleReanalyze}
+                  onAsk={handleAskFollowUp}
+                  onReview={() => void handleTriggerMarketReview()}
+                  onToggleTrend={() => {
+                    if (isHistoryTrendOpen) closeHistoryTrend();
+                    else void openHistoryTrend();
+                  }}
+                  onOpenReport={openMarkdownDrawer}
+                />
                 {isHistoryTrendOpen ? (
                   <StockHistoryTrendDrawer
                     key={`stock-history-${selectedReport.meta.id}`}
@@ -3239,7 +3123,7 @@ const HomePage: React.FC = () => {
                 )}
               </div>
             ) : !marketReviewReport && showSamplePreview ? (
-              <div className="max-w-4xl space-y-4 pb-8">
+              <div className="space-y-3 pb-4">
                 <InlineAlert
                   variant="info"
                   title={t('home.sampleBannerTitle')}
@@ -3271,82 +3155,17 @@ const HomePage: React.FC = () => {
                 <ReportSummary data={sampleReport} />
               </div>
             ) : !marketReviewReport ? (
-              <div className="flex min-h-full flex-col items-center justify-center gap-6 py-6">
-                <EmptyState
-                  title={t('home.startAnalysisTitle')}
-                  description={setupNeedsAction ? t('home.setupEmptyHint') : t('home.startAnalysisDescription')}
-                  className="max-w-xl border-dashed"
-                  icon={(
-                    <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                    </svg>
-                  )}
-                />
-                {setupNeedsAction ? (
-                  <div className="flex flex-wrap items-center justify-center gap-3">
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="md"
-                      onClick={() => navigate('/settings')}
-                    >
-                      {t('home.openSettings')}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="md"
-                      onClick={() => setSamplePreviewOpen(true)}
-                    >
-                      <FileText className="h-4 w-4" aria-hidden="true" />
-                      {t('home.previewSampleReport')}
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="w-full max-w-2xl space-y-4">
-                    {!hasLegacyHistoryEntries ? (
-                      <div className="flex flex-wrap items-center justify-center gap-2">
-                        <span className="inline-flex items-center gap-1 text-xs text-muted-text">
-                          <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                          {t('home.quickTryLabel')}
-                        </span>
-                        {[
-                          { code: '600519', label: t('home.quickTryMoutai') },
-                          { code: 'hk00700', label: t('home.quickTryTencent') },
-                          { code: 'AAPL', label: t('home.quickTryApple') },
-                          { code: '2330.TW', label: t('home.quickTryTsmc') },
-                        ].map((chip) => (
-                          <button
-                            key={chip.code}
-                            type="button"
-                            aria-label={`${chip.code} ${chip.label}`}
-                            disabled={isAnalyzing}
-                            onClick={() => {
-                              setQuery(chip.code);
-                              handleSubmitAnalysis(chip.code, chip.label, 'manual', undefined, chip.code);
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface/70 px-3 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <span className="num font-mono">{chip.code}</span>
-                            <span className="text-muted-text">{chip.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-                    <div className="flex justify-center">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => setSamplePreviewOpen(true)}
-                      >
-                        <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                        {t('home.previewSampleReport')}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <ResearchStart
+                setupMessage={setupNeedsAction ? setupMessage : undefined}
+                showExamples={!hasLegacyHistoryEntries}
+                analyzing={isAnalyzing}
+                onOpenSettings={() => navigate('/settings')}
+                onSamplePreview={() => setSamplePreviewOpen(true)}
+                onExample={(code, label) => {
+                  setQuery(code);
+                  handleSubmitAnalysis(code, label, 'manual', undefined, code);
+                }}
+              />
             ) : null}
           </section>
         </div>

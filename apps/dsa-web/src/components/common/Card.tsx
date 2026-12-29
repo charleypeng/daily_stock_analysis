@@ -1,4 +1,5 @@
 import type React from 'react';
+import { Card as CardPrimitive, CardHeader, CardTitle, CardDescription } from '../ui/card';
 import { cn } from '../../utils/cn';
 
 interface CardProps {
@@ -12,9 +13,6 @@ interface CardProps {
   padding?: 'none' | 'sm' | 'md' | 'lg';
 }
 
-/**
- * Card component with terminal-inspired variants and optional hover styling.
- */
 export const Card: React.FC<CardProps> = ({
   title,
   subtitle,
@@ -27,47 +25,28 @@ export const Card: React.FC<CardProps> = ({
 }) => {
   const paddingStyles = {
     none: '',
-    sm: 'p-4',
-    md: 'p-5',
-    lg: 'p-6',
+    sm: 'p-3.5',
+    md: 'p-4 sm:p-5',
+    lg: 'p-5 sm:p-6',
   };
-
-  const variantStyles = {
-    default: 'terminal-card',
-    bordered: 'terminal-card',
-    gradient: 'gradient-border-card',
-  };
-
-  const hoverStyles = hoverable ? 'terminal-card-hover cursor-pointer' : '';
-
-  if (variant === 'gradient') {
-    return (
-      <div className={cn(variantStyles.gradient, className)} style={style}>
-        <div className={cn('gradient-border-card-inner', paddingStyles[padding])}>
-          {(title || subtitle) && (
-            <div className="mb-3">
-              {subtitle ? <span className="label-uppercase">{subtitle}</span> : null}
-              {title ? <h3 className="mt-1 text-lg font-semibold text-foreground">{title}</h3> : null}
-            </div>
-          )}
-          {children}
-        </div>
-      </div>
-    );
-  }
 
   return (
-    <div
+    <CardPrimitive
       style={style}
-      className={cn('rounded-2xl', variantStyles[variant], hoverStyles, paddingStyles[padding], className)}
-    >
-      {(title || subtitle) && (
-        <div className="mb-3">
-          {subtitle ? <span className="label-uppercase">{subtitle}</span> : null}
-          {title ? <h3 className="mt-1 text-lg font-semibold text-foreground">{title}</h3> : null}
-        </div>
+      className={cn(
+        paddingStyles[padding],
+        variant === 'bordered' && 'shadow-none',
+        hoverable && 'cursor-pointer transition-colors hover:border-primary/40',
+        className,
       )}
+    >
+      {title || subtitle ? (
+        <CardHeader className="mb-3 px-0 pt-0">
+          {title && <CardTitle className="text-base leading-6">{title}</CardTitle>}
+          {subtitle && <CardDescription className="text-xs leading-5">{subtitle}</CardDescription>}
+        </CardHeader>
+      ) : null}
       {children}
-    </div>
+    </CardPrimitive>
   );
 };

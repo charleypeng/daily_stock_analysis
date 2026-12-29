@@ -1,5 +1,6 @@
 import type { SetupStatusResponse, SystemConfigCategory } from '../types/systemConfig';
 import type { UiLanguage } from '../i18n/uiText';
+import { externalAgentNames } from '../types/agentRuntime';
 
 const categoryTitleMap: Record<UiLanguage, Record<SystemConfigCategory, string>> = {
   zh: {
@@ -376,14 +377,14 @@ const fieldDescriptionMap: Record<string, string> = {
   WEBUI_ENABLED: '启动期兼容开关，控制后续默认入口是否进入 WebUI/API 服务模式；保存后不会立即启动或关闭当前 WebUI。',
   WEBUI_AUTO_BUILD: '后端启动 WebUI 前是否自动检查并构建前端静态产物；关闭前需确认产物已预构建，保存后需重启生效。',
   WEBUI_PORT: 'Web 页面服务监听端口。',
-  AGENT_MODE: '是否启用 ReAct Agent 策略问股。对外文案仍叫“策略”，内部配置字段统一使用 skill。',
-  AGENT_BACKEND: '选择问股 Chat 的默认模型执行方式。自动（推荐）保持当前默认模型配置。',
+  AGENT_MODE: '启用后可在问股中查询行情、搜索新闻和使用策略。关闭后问股不可用。',
+  AGENT_BACKEND: '选择 Agent 默认执行方式。自动沿用 LiteLLM。选择外部 Agent 后需在服务端登录，问股页可按角色临时调整。',
   AGENT_GENERATION_BACKEND: '用于问股助手生成回复并调用行情、新闻和历史数据工具。通常保持“自动”，系统会选择当前可用的方式。',
   AGENT_MAX_STEPS: '默认模型配置的 Agent 最大推理步数。',
   AGENT_SKILLS: '逗号分隔的交易策略列表。留空时使用 metadata 里声明的主默认策略 skill（内置默认是 bull_trend）；也可填写 all 启用全部策略。',
   AGENT_SKILL_DIR: '存放 Agent 策略定义文件的目录路径，支持 YAML 与 SKILL.md bundle。',
-  AGENT_ARCH: "选择 Agent 执行架构。single 为经典单 Agent；multi 为多 Agent 编排（实验性）。",
-  AGENT_ORCHESTRATOR_MODE: "Multi-Agent 编排深度。quick（技术→决策）、standard（技术→情报→决策）、full（含风控）、specialist（含策略专家评估）。",
+  AGENT_ARCH: '单 Agent 独立回答。多 Agent 按角色协作，可能增加模型调用次数。',
+  AGENT_ORCHESTRATOR_MODE: '快速模式只做技术分析和决策。标准模式并行收集情报，完整模式增加风控，专家模式还会按策略调度专家。',
   AGENT_ORCHESTRATOR_TIMEOUT_S: "Agent 执行总超时预算（秒）。single-agent 用作整体 ReAct 循环预算，multi-agent 用作协作编排预算；0 表示不限制。",
   AGENT_RISK_OVERRIDE: "允许风控 Agent 在发现关键风险时否决买入信号。",
   AGENT_DEBATE_ENABLED: '多 Agent 出现方向分歧或买入意见置信度达到 0.75 时，启用证据对照和风控必审。',
@@ -457,6 +458,7 @@ const fieldOptionLabelMap: Record<string, Record<string, string>> = {
   AGENT_BACKEND: {
     auto: '自动（推荐）',
     litellm: '默认模型配置',
+    ...externalAgentNames,
   },
   LOG_LEVEL: {
     debug: '调试',
@@ -540,6 +542,7 @@ const fieldOptionLabelMapEn: Record<string, Record<string, string>> = {
   AGENT_BACKEND: {
     auto: 'Auto (recommended)',
     litellm: 'Default model settings',
+    ...externalAgentNames,
   },
   LOG_LEVEL: {
     debug: 'Debug',

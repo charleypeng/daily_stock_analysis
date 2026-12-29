@@ -32,6 +32,41 @@ describe('ReportStrategy Levels Chart', () => {
     mockGetStockHistory.mockReset();
   });
 
+  const levels = { idealBuy: '950', secondaryBuy: '900', stopLoss: '800', takeProfit: '1,200' };
+
+  it('compares plain levels in price order with the saved quote without requesting history', () => {
+    render(<ReportStrategy recordId={5} stockCode="TEST" language="zh" currentPrice={1000} strategy={levels} />);
+    const scale = screen.getByTestId('report-price-scale');
+    expect(scale).toHaveTextContent('较报告价 1000.00');
+    const changes = screen.getAllByText(/^[+-]\d+\.\d+%$/);
+    expect(changes.map(node => node.textContent)).toEqual([
+      '较报告价 -20.00%', '较报告价 -10.00%', '较报告价 -5.00%', '较报告价 +20.00%',
+    ]);
+    expect(mockGetStockHistory).not.toHaveBeenCalled();
+  });
+
+  it.each(['', '0', '950–965', '950 (if support holds)', '950 USD', '$950', '950.5%', '9,50'])(
+    'does not infer relative prices for an incomplete or qualified level (%s)', (idealBuy) => {
+      render(<ReportStrategy currentPrice={1000} language="en" strategy={{ ...levels, idealBuy }} />);
+      expect(screen.queryByTestId('report-price-scale')).not.toBeInTheDocument();
+      expect(screen.queryByText(/vs\. report price/)).not.toBeInTheDocument();
+      expect(screen.getByText('1,200')).toBeInTheDocument();
+    },
+  );
+
+  it.each([0, undefined, -1, NaN, Infinity])('omits comparisons without a valid reference (%s)', (price) => {
+    render(<ReportStrategy language="zh" currentPrice={price} strategy={levels} />);
+    expect(screen.queryByText(/较报告价/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('report-price-scale')).not.toBeInTheDocument();
+  });
+
+  it('uses text for overlapping ticks without rounding small changes to zero', () => {
+    render(<ReportStrategy currentPrice={1000} language="en" strategy={{ ...levels, idealBuy: '999.98' }} />);
+    expect(screen.queryByTestId('report-price-scale')).not.toBeInTheDocument();
+    expect(screen.getByText('-0.0020%')).toBeInTheDocument();
+    expect(screen.getByText('vs. report price 1000.00')).toBeInTheDocument();
+  });
+
   it('hides chart toggle when recordId is missing or non-positive', () => {
     render(
       <ReportStrategy

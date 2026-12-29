@@ -297,8 +297,7 @@ describe('HomePage', () => {
 
     const dashboard = await screen.findByTestId('home-dashboard');
     expect(dashboard).toBeInTheDocument();
-    expect(dashboard.className).toContain('h-[calc(100vh-5rem)]');
-    expect(dashboard.className).toContain('lg:h-[calc(100vh-2rem)]');
+    expect(dashboard).toHaveClass('h-[var(--workspace-height)]', 'overflow-hidden');
     expect(dashboard.firstElementChild?.className).toContain('min-h-0');
     expect(dashboard.querySelector('.flex-1.flex.min-h-0.overflow-hidden')).toBeTruthy();
     expect(screen.getByTestId('home-dashboard-scroll')).toBeInTheDocument();
@@ -356,8 +355,9 @@ describe('HomePage', () => {
     );
 
     expect(await screen.findByText('开始分析')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '开始分析', level: 3 })).toBeInTheDocument();
-    expect(screen.getByText('输入股票代码进行分析，或从左侧选择历史报告查看。')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '开始分析', level: 1 })).toBeInTheDocument();
+    expect(screen.getByText('输入股票代码或名称开始分析，也可以打开历史报告。')).toBeInTheDocument();
+    expect(screen.getByText('点击标的直接发起分析')).toBeInTheDocument();
     // issue #1661/#2789：历史区空态来自日期回看面板；默认不按日期筛选 → 全量空态
     expect(screen.getByText('还没有分析记录')).toBeInTheDocument();
   });
@@ -3831,7 +3831,8 @@ describe('HomePage', () => {
 
     expect(await screen.findByText('基础配置未完成')).toBeInTheDocument();
     expect(screen.getByText(/LLM 主渠道、自选股/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '去配置' }));
+    expect(screen.queryByRole('button', { name: '去配置' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '前往系统设置' }));
     expect(navigateMock).toHaveBeenCalledWith('/settings');
   });
 

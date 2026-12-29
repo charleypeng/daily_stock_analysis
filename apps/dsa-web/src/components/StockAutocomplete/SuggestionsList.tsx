@@ -38,13 +38,8 @@ export function SuggestionsList({
   return (
     <ul
       id="suggestions-list"
-      className="z-[100] border-x border-b rounded-b-lg rounded-t-none max-h-60 overflow-auto"
-      style={{
-        ...style,
-        backgroundColor: 'hsl(var(--card) / 0.85)',
-        borderColor: 'var(--border-accent)',
-        boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.3), -4px 0 15px -3px rgba(0, 0, 0, 0.2), 4px 0 15px -3px rgba(0, 0, 0, 0.2)',
-      }}
+      className="z-[100] mt-1 max-h-60 overflow-auto overscroll-contain rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      style={style}
       role="listbox"
     >
       {suggestions.map((suggestion, index) => (
@@ -53,21 +48,20 @@ export function SuggestionsList({
           role="option"
           aria-selected={index === highlightedIndex}
           className={cn(
-            'px-4 py-1 cursor-pointer flex items-center justify-between',
-            'hover:bg-[var(--autocomplete-hover-bg)]/25',
-            index === highlightedIndex && 'bg-[var(--autocomplete-hover-bg)]/25',
+            'flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 hover:bg-muted',
+            index === highlightedIndex && 'bg-primary/10',
           )}
           onClick={() => onSelect(suggestion)}
           onMouseEnter={() => onMouseEnter(index)}
         >
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2">
             <MarketBadge market={suggestion.market} language={language} />
 
-            <div className="flex flex-col">
-              <span className="text-sm font-medium text-primary-text">
+            <div className="flex min-w-0 flex-col">
+              <span className="break-words text-sm font-medium text-foreground">
                 {suggestion.nameZh}
               </span>
-              <span className="text-sm text-secondary-text">
+              <span className="font-mono text-xs text-muted-foreground">
                 {suggestion.displayCode}
               </span>
             </div>

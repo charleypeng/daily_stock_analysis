@@ -116,7 +116,7 @@ test('short desktop rail keeps settings and controls reachable', async ({ page }
   await expect(settings).toBeInViewport();
   await expect(rail.getByRole('button', { name: '退出', exact: true })).toBeInViewport();
   await rail.getByRole('button', { name: '切换主题', exact: true }).click();
-  const themeMenu = rail.getByRole('menu', { name: '主题模式' });
+  const themeMenu = page.getByRole('menu', { name: '主题模式' });
   await expect(themeMenu).toBeInViewport();
   await themeMenu.getByRole('menuitemradio', { name: '深色', exact: true }).click();
   await rail.getByRole('button', { name: '退出', exact: true }).click();

@@ -15,6 +15,7 @@ export default {
     },
     extend: {
       colors: {
+        action: 'hsl(var(--action))',
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
@@ -54,9 +55,9 @@ export default {
           glow: 'hsl(var(--primary) / 0.4)',
         },
         purple: {
-          DEFAULT: 'hsl(var(--accent))',
-          dim: 'hsl(var(--accent) / 0.8)',
-          glow: 'hsl(var(--accent) / 0.3)',
+          DEFAULT: 'hsl(var(--color-purple))',
+          dim: 'hsl(var(--color-purple) / 0.8)',
+          glow: 'hsl(var(--color-purple) / 0.3)',
         },
         success: {
           DEFAULT: 'hsl(var(--success))',
@@ -73,7 +74,6 @@ export default {
           dim: 'hsl(var(--destructive) / 0.8)',
           glow: 'hsl(var(--destructive) / 0.3)',
         },
-        base: 'hsl(var(--background))',
         elevated: 'hsl(var(--elevated))',
         hover: 'hsl(var(--hover))',
         'secondary-bg': 'hsl(var(--secondary))',
@@ -98,6 +98,8 @@ export default {
         'subtle-hover': 'hsl(var(--border-subtle-raw) / 0.15)',
       },
       backgroundColor: {
+        // A colors.base token would also redefine Tailwind's text-base utility.
+        base: 'hsl(var(--background))',
         subtle: 'hsl(var(--bg-subtle-raw) / 0.05)',
         'subtle-hover': 'hsl(var(--bg-subtle-raw) / 0.1)',
         'subtle-soft': 'hsl(var(--bg-subtle-raw) / 0.03)',
@@ -107,17 +109,11 @@ export default {
         'gradient-purple-cyan': 'linear-gradient(135deg, hsla(var(--accent), 0.2) 0%, hsla(var(--primary), 0.1) 100%)',
         'gradient-card-border': 'linear-gradient(180deg, hsla(var(--accent), 0.4) 0%, hsla(var(--accent), 0.1) 50%, hsla(var(--primary), 0.2) 100%)',
         'gradient-cyan': 'linear-gradient(135deg, hsl(var(--primary)) 0%, hsl(var(--primary) / 0.8) 100%)',
-        'primary-gradient': 'linear-gradient(135deg, #00d4ff 0%, #00a8cc 100%)',
+        'primary-gradient': 'linear-gradient(hsl(var(--action)), hsl(var(--action)))',
       },
       boxShadow: {
         'soft-card': 'var(--shadow-soft-card)',
         'soft-card-strong': 'var(--shadow-soft-card-strong)',
-        'glow-cyan': '0 0 20px rgba(0, 212, 255, 0.4)',
-        'glow-purple': '0 0 20px rgba(168, 85, 247, 0.3)',
-        'glow-success': '0 0 20px rgba(0, 255, 136, 0.3)',
-        'glow-danger': '0 0 20px rgba(255, 68, 102, 0.3)',
-        'cyan/20': '0 12px 28px rgba(0, 212, 255, 0.2)',
-        'cyan/22': '0 18px 34px rgba(0, 212, 255, 0.22)',
       },
       borderRadius: {
         lg: 'var(--radius)',
@@ -139,7 +135,6 @@ export default {
         'fade-in': 'fadeIn 0.3s ease-out',
         'slide-up': 'slideUp 0.4s ease-out',
         'slide-in-right': 'slideInRight 0.3s ease-out',
-        'pulse-glow': 'pulseGlow 2s ease-in-out infinite',
         'spin-slow': 'spin 2s linear infinite',
         'float-in': 'floatIn 0.45s ease-out',
       },
@@ -159,10 +154,6 @@ export default {
         floatIn: {
           from: { opacity: '0', transform: 'translateY(16px)' },
           to: { opacity: '1', transform: 'translateY(0)' },
-        },
-        pulseGlow: {
-          '0%, 100%': { boxShadow: '0 0 20px rgba(0, 212, 255, 0.4)' },
-          '50%': { boxShadow: '0 0 40px rgba(0, 212, 255, 0.6)' },
         },
       },
     },

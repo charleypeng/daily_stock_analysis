@@ -1,3 +1,5 @@
+import { getPnlToneClass } from '../utils/format';
+import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '../components/ui/table';
 import type React from 'react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -18,7 +20,6 @@ import {
   Pickaxe,
   Plane,
   Play,
-  PlusCircle,
   RefreshCw,
   Search,
   Shield,
@@ -63,6 +64,8 @@ import {
   type CandidateRiskFilter,
   type CandidateSortKey,
 } from '../utils/screeningQuant';
+import { Card } from '../components/ui/card';
+import { Input } from '../components/ui/input';
 import { AppPage, Button, InlineAlert, Select } from '../components/common';
 import { Tooltip } from '../components/common/Tooltip';
 
@@ -890,7 +893,7 @@ const getHotspotSampleText = (language: UiLanguage, item: ScreeningHotspot) => {
 
 const formatStockChangeText = (language: UiLanguage, value: unknown) => {
   const formatted = formatNumber(value);
-  return formatted === '-' ? SCREENING_TEXT[language].noQuote : `${formatted}%`;
+  return formatted === '-' ? SCREENING_TEXT[language].noQuote : `${Number(value) > 0 ? '+' : ''}${formatted}%`;
 };
 
 const formatHotspotUpdatedAt = (language: UiLanguage, value: string | null) => {
@@ -1852,16 +1855,12 @@ const StockScreeningPage: React.FC = () => {
     }
   };
 
-  return (
-    <AppPage className="min-w-0 max-w-6xl space-y-6 pb-12 pt-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex items-center gap-3">
-          <span className="grid h-7 w-7 place-items-center rounded-full border-2 border-cyan text-cyan shadow-[0_0_24px_hsl(var(--primary)/0.18)]">
-            <PlusCircle className="h-4 w-4" />
-          </span>
-          <h1 className="text-2xl font-bold tracking-normal text-foreground">{copy.title}</h1>
-        </div>
+  const showCustomStrategy = !selectedStrategy && !loadingStrategies;
 
+  return (
+    <AppPage className="min-w-0 space-y-4 pb-12">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{copy.title}</h1>
         <div className="flex flex-wrap items-center gap-2">
           <Tooltip content={copy.alphaSiftTooltip} side="bottom">
             <a
@@ -1873,7 +1872,7 @@ const StockScreeningPage: React.FC = () => {
               target="_blank"
               rel="noopener noreferrer"
               aria-label={copy.alphaSiftAria}
-              className="inline-flex w-fit items-center gap-2 rounded-2xl border border-border/70 bg-card/80 px-4 py-2 text-sm font-bold text-foreground shadow-soft-card transition-colors hover:border-cyan/50 hover:text-cyan"
+              className="inline-flex w-fit items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground shadow-soft-card transition-colors hover:border-cyan/50 hover:text-cyan"
             >
               <Compass className="h-4 w-4 text-cyan" aria-hidden="true" />
               <span>{copy.alphaSiftLabel}</span>
@@ -1933,13 +1932,13 @@ const StockScreeningPage: React.FC = () => {
       {error ? <InlineAlert variant="danger" title={copy.requestFailed} message={error} /> : null}
 
       {market === 'cn' ? (
-      <section className="rounded-2xl border border-border/80 bg-card/95 p-4 shadow-soft-card">
-        <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+      <Card as="section" className="p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-orange-500/10 text-orange-500 shadow-[0_10px_30px_rgba(249,115,22,0.16)]">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-warning/10 text-warning">
               <Flame className="h-5 w-5" />
             </span>
-            <h2 className="text-lg font-bold tracking-normal text-foreground">{copy.hotspots}</h2>
+            <h2 className="self-center text-base font-semibold">{copy.hotspots}</h2>
           </div>
           <div className="flex flex-col items-start gap-2 lg:items-end">
             <div className="flex flex-wrap items-center gap-2">
@@ -1984,7 +1983,7 @@ const StockScreeningPage: React.FC = () => {
             {copy.emptyHotspots}
           </div>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {hotspots.map((item, index) => {
               const selected = selectedHotspotTopic === item.topic;
               const strength = getHotspotStrength(language, item, index);
@@ -2179,10 +2178,10 @@ const StockScreeningPage: React.FC = () => {
             ) : null}
           </div>
         ) : null}
-      </section>
+      </Card>
       ) : null}
 
-      <section className="rounded-2xl border border-cyan/35 bg-card/95 p-4 shadow-soft-card">
+      <Card as="section" className="p-4">
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <SlidersHorizontal className="h-4 w-4 text-cyan" />
@@ -2193,10 +2192,14 @@ const StockScreeningPage: React.FC = () => {
           </span>
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-[1fr_1.2fr_180px_auto] lg:items-end">
-          <label className="space-y-2 text-xs font-medium text-secondary-text">
+        <div className={`grid gap-3 sm:grid-cols-2 sm:items-end ${
+          showCustomStrategy
+            ? 'lg:grid-cols-[1fr_1.2fr_1.1fr_7rem_auto]'
+            : 'lg:grid-cols-[1fr_1.2fr_9rem_auto]'
+        }`}>
+          <label className="grid min-w-0 gap-2 text-xs font-medium text-secondary-text">
             {copy.market}<select
-              className="h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-foreground outline-none transition-colors focus:border-cyan"
+              className="h-10 w-full rounded-lg border border-input bg-card px-3 text-sm text-foreground outline-none transition-colors focus:border-cyan"
               value={market}
               disabled={loading}
               onChange={(event) => handleMarketChange(event.target.value)}
@@ -2209,7 +2212,7 @@ const StockScreeningPage: React.FC = () => {
             </select>
           </label>
 
-          <div className="space-y-2 text-xs font-medium text-secondary-text">
+          <div className="min-w-0 space-y-2 text-xs font-medium text-secondary-text">
             <label htmlFor="screening-strategy">{copy.strategy}</label>
             <Select
               id="screening-strategy"
@@ -2231,11 +2234,11 @@ const StockScreeningPage: React.FC = () => {
             />
           </div>
 
-          {!selectedStrategy && !loadingStrategies ? (
-            <label className="space-y-2 text-xs font-medium text-secondary-text lg:col-start-2">
-              {copy.customStrategyId}<input
+          {showCustomStrategy ? (
+            <label className="grid min-w-0 gap-2 text-xs font-medium text-secondary-text">
+              {copy.customStrategyId}<Input
                 aria-label={copy.customStrategyId}
-                className="h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-foreground outline-none transition-colors focus:border-cyan"
+                className="h-10 w-full rounded-lg border border-input bg-card px-3 text-sm text-foreground outline-none transition-colors focus:border-cyan"
                 value={strategy}
                 disabled={loading}
                 placeholder={copy.strategyPlaceholder}
@@ -2244,9 +2247,9 @@ const StockScreeningPage: React.FC = () => {
             </label>
           ) : null}
 
-          <label className="space-y-2 text-xs font-medium text-secondary-text">
-            {copy.resultLimit}<input
-              className="h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-foreground outline-none transition-colors focus:border-cyan"
+          <label className="grid min-w-0 gap-2 text-xs font-medium text-secondary-text">
+            {copy.resultLimit}<Input
+              className="h-10 w-full rounded-lg border border-input bg-card px-3 text-sm text-foreground outline-none transition-colors focus:border-cyan"
               type="number"
               min={1}
               max={100}
@@ -2257,7 +2260,7 @@ const StockScreeningPage: React.FC = () => {
           </label>
 
           <Button
-            className="h-11 min-w-40"
+            className="h-10 shrink-0 lg:min-w-32"
             isLoading={loading}
             loadingText={copy.screening}
             disabled={!isScreeningEnabled || loading || loadingStrategies || !strategy.trim() || knownIncompatibleStrategy}
@@ -2283,10 +2286,10 @@ const StockScreeningPage: React.FC = () => {
         {selectedStrategy ? (
           <StrategyFactorBlueprint strategy={selectedStrategy} language={language} />
         ) : null}
-      </section>
+      </Card>
 
       {loading || screenMeta ? (
-        <section className="rounded-2xl border border-border bg-card/95 p-4 shadow-soft-card">
+        <Card as="section" className="p-4">
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-3">
               <span className={`grid h-7 w-7 place-items-center rounded-full ${loading ? 'text-cyan' : 'text-success'}`}>
@@ -2352,7 +2355,7 @@ const StockScreeningPage: React.FC = () => {
               </span>
             </div>
           </details>
-        </section>
+        </Card>
       ) : null}
 
       {screenMeta && alertMessages.length > 0 ? (
@@ -2364,7 +2367,7 @@ const StockScreeningPage: React.FC = () => {
       ) : null}
 
       {screenMeta ? (
-        <section className="rounded-2xl border border-border bg-card/95 p-4 shadow-soft-card">
+        <Card as="section" className="p-4">
           <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
             <h2 className="text-base font-semibold text-foreground">{copy.results}</h2>
           <div className="flex items-center gap-2 rounded-full border border-border bg-surface px-3 py-2 text-xs text-secondary-text">
@@ -2417,256 +2420,256 @@ const StockScreeningPage: React.FC = () => {
               </button>
             </div>
           ) : (
-          <div className="overflow-x-auto rounded-xl border border-border">
-            <table className="w-full min-w-[860px] border-collapse text-sm">
-              <thead className="whitespace-nowrap bg-surface text-left text-xs text-secondary-text">
-                <tr>
-                  <th className="w-14 px-4 py-3 font-semibold">#</th>
-                  <th className="px-4 py-3 font-semibold">{copy.code}</th>
-                  <th className="px-4 py-3 font-semibold">{copy.name}</th>
-                  <th className="px-4 py-3 font-semibold">{copy.industry}</th>
-                  <th className="px-4 py-3 font-semibold">{copy.price}</th>
-                  <th className="px-4 py-3 font-semibold">{copy.change}</th>
-                  <th className="px-4 py-3 font-semibold">{copy.score}</th>
-                  <th className="px-4 py-3 font-semibold">{copy.rankingBasis}</th>
-                  <th className="px-4 py-3 font-semibold">{copy.risk}</th>
-                  <th className="px-4 py-3 font-semibold">{copy.details}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredSortedCandidates.map((item) => {
-                  const expanded = expandedCode === item.code;
-                  const isCompared = comparedCodes.includes(item.code);
-                  const explicitFactorScore = getCandidateExplicitFactorScore(item);
-                  const factors = getFactorEntries(item, activeFactors);
-                  const timing = (item.whyNow || []).filter((row) => row.code !== 'awaiting_evidence' && row.text?.trim());
-                  const developments = timing.filter((row) => row.quality !== 'inferred' && row.source !== 'llm');
-                  const outlook = timing.filter((row) => row.quality === 'inferred' || row.source === 'llm');
-                  const summary = getCandidateReason(language, item);
-                  const showSummary = summary !== copy.noSummary && !item.whySelected?.some((row) => row.text === summary)
-                    && summary !== item.llmThesis && Boolean(item.whySelected?.length);
-                  const selectionExplanations = getSelectionExplanations(language, item);
-                  const selectionQuality = item.whySelected?.length
-                    ? item.explanationQuality?.whySelected || 'unknown'
-                    : 'unknown';
-                  const llmInsightAvailable = hasLlmInsight(item);
-                  const dsaWarnings = item.dsaContext?.warnings || [];
-                  const dsaNews = item.dsaNews || [];
-                  const dsaEvents = item.dsaEvents || [];
-                  return (
-                    <Fragment key={`${item.rank}-${item.code}`}>
-                      <tr className="border-t border-border align-top transition-colors hover:bg-hover/50">
-                        <td className="px-4 py-3 text-secondary-text">{item.rank}</td>
-                        <td className="px-4 py-3 font-mono font-semibold text-foreground">{item.code}</td>
-                        <td className="px-4 py-3 font-semibold text-foreground">{item.name || '-'}</td>
-                        <td className="px-4 py-3 text-secondary-text">{industryName(item.industry, activeResultMarket, language)}</td>
-                        <td className="whitespace-nowrap px-4 py-3 text-secondary-text">{formatPrice(language, item.price, activeResultMarket)}</td>
-                        <td className="px-4 py-3 text-secondary-text">{formatNumber(item.changePct)}%</td>
-                        <td className="px-4 py-3 font-bold text-cyan">
-                          <div>{formatScore(item.score)}</div>
-                          {explicitFactorScore != null ? (
-                            <div className="mt-0.5 text-[11px] font-normal text-secondary-text">
-                              {qcopy.compareFactorScore} {formatScore(explicitFactorScore)}
-                            </div>
-                          ) : null}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-secondary-text">{factorRanking ? copy.factorRanking : formatScore(item.llmScore)}</td>
-                        <td className="px-4 py-3">
-                          <span className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${getRiskClassName(item.riskLevel)}`}>
-                            {getRiskLabel(language, item.riskLevel)}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              className="text-sm font-semibold text-cyan transition-colors hover:text-foreground"
-                              type="button"
-                              onClick={() => setExpandedCode(expanded ? null : item.code)}
-                            >
-                              {expanded ? copy.collapse : copy.expand}
-                            </button>
-                            <button
-                              className={`rounded-md border px-2 py-0.5 text-xs transition-colors ${
-                                isCompared
-                                  ? 'border-cyan/60 bg-cyan/15 font-semibold text-cyan'
-                                  : 'border-border text-secondary-text hover:border-cyan/50 hover:text-foreground'
-                              }`}
-                              type="button"
-                              aria-pressed={isCompared}
-                              onClick={() => toggleCompareCandidate(item.code)}
-                            >
-                              {isCompared ? qcopy.compareAdded : qcopy.compareAdd}
-                            </button>
+          <Table aria-label={copy.results} containerClassName="rounded-xl border border-border bg-card" className="w-full min-w-[860px]">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-14 px-4 py-3 font-semibold">#</TableHead>
+                <TableHead className="px-3">{copy.code}</TableHead>
+                <TableHead className="px-3">{copy.name}</TableHead>
+                <TableHead className="px-3">{copy.industry}</TableHead>
+                <TableHead className="text-right">{copy.price}</TableHead>
+                <TableHead className="text-right">{copy.change}</TableHead>
+                <TableHead className="text-right">{copy.score}</TableHead>
+                <TableHead className="px-3">{copy.rankingBasis}</TableHead>
+                <TableHead className="px-3">{copy.risk}</TableHead>
+                <TableHead className="px-3">{copy.details}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredSortedCandidates.map((item) => {
+                const expanded = expandedCode === item.code;
+                const isCompared = comparedCodes.includes(item.code);
+                const explicitFactorScore = getCandidateExplicitFactorScore(item);
+                const factors = getFactorEntries(item, activeFactors);
+                const timing = (item.whyNow || []).filter((row) => row.code !== 'awaiting_evidence' && row.text?.trim());
+                const developments = timing.filter((row) => row.quality !== 'inferred' && row.source !== 'llm');
+                const outlook = timing.filter((row) => row.quality === 'inferred' || row.source === 'llm');
+                const summary = getCandidateReason(language, item);
+                const showSummary = summary !== copy.noSummary && !item.whySelected?.some((row) => row.text === summary)
+                  && summary !== item.llmThesis && Boolean(item.whySelected?.length);
+                const selectionExplanations = getSelectionExplanations(language, item);
+                const selectionQuality = item.whySelected?.length
+                  ? item.explanationQuality?.whySelected || 'unknown'
+                  : 'unknown';
+                const llmInsightAvailable = hasLlmInsight(item);
+                const dsaWarnings = item.dsaContext?.warnings || [];
+                const dsaNews = item.dsaNews || [];
+                const dsaEvents = item.dsaEvents || [];
+                return (
+                  <Fragment key={`${item.rank}-${item.code}`}>
+                    <TableRow className="border-t border-border align-top transition-colors hover:bg-hover/50">
+                      <TableCell className="px-3 py-3 text-secondary-text">{item.rank}</TableCell>
+                      <TableCell className="px-3 py-3 font-mono font-semibold text-foreground">{item.code}</TableCell>
+                      <TableCell className="px-3 py-3 font-semibold text-foreground">{item.name || '-'}</TableCell>
+                      <TableCell className="max-w-48 whitespace-normal text-secondary-text">{industryName(item.industry, activeResultMarket, language)}</TableCell>
+                      <TableCell className="text-right font-medium">{formatPrice(language, item.price, activeResultMarket)}</TableCell>
+                      <TableCell className={`text-right font-medium ${getPnlToneClass(item.changePct)}`}>
+                        {formatStockChangeText(language, item.changePct)}
+                      </TableCell>
+                      <TableCell className="text-right font-semibold text-primary">
+                        <div>{formatScore(item.score)}</div>
+                        {explicitFactorScore != null ? (
+                          <div className="mt-0.5 text-[11px] font-normal text-secondary-text">
+                            {qcopy.compareFactorScore} {formatScore(explicitFactorScore)}
                           </div>
-                        </td>
-                      </tr>
-                      {expanded ? (
-                        <tr className="border-t border-border bg-surface/45">
-                          <td colSpan={10} className="px-4 py-4">
-                            <div className="grid gap-4 lg:grid-cols-[1.1fr_1fr]">
-                              <div className="space-y-3">
-                                <div className={timing.length ? "grid gap-3 md:grid-cols-2" : "grid gap-3"}>
-                                  <div className="rounded-xl border border-cyan/25 bg-cyan/5 px-3 py-2.5">
-                                    <p className="text-xs font-semibold text-cyan">{copy.whySelected}</p>
-                                    <ExplanationItems items={selectionExplanations} emptyText={copy.noSelectionEvidence} />
-                                    {selectionExplanations.length > 0 ? (
-                                      <p className="mt-2 text-xs text-secondary-text">{copy.overallQuality}{evidenceLabel(language, selectionQuality)}</p>
-                                    ) : null}
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="text-right font-medium">{factorRanking ? copy.factorRanking : formatScore(item.llmScore)}</TableCell>
+                      <TableCell className="px-3 py-3">
+                        <span className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${getRiskClassName(item.riskLevel)}`}>
+                          {getRiskLabel(language, item.riskLevel)}
+                        </span>
+                      </TableCell>
+                      <TableCell className="px-3 py-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            className="text-sm font-semibold text-cyan transition-colors hover:text-foreground"
+                            type="button"
+                            onClick={() => setExpandedCode(expanded ? null : item.code)}
+                          >
+                            {expanded ? copy.collapse : copy.expand}
+                          </button>
+                          <button
+                            className={`rounded-md border px-2 py-0.5 text-xs transition-colors ${
+                              isCompared
+                                ? 'border-cyan/60 bg-cyan/15 font-semibold text-cyan'
+                                : 'border-border text-secondary-text hover:border-cyan/50 hover:text-foreground'
+                            }`}
+                            type="button"
+                            aria-pressed={isCompared}
+                            onClick={() => toggleCompareCandidate(item.code)}
+                          >
+                            {isCompared ? qcopy.compareAdded : qcopy.compareAdd}
+                          </button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                    {expanded ? (
+                      <TableRow className="border-t border-border bg-surface/45">
+                        <TableCell colSpan={10} className="whitespace-normal px-4 py-4">
+                          <div className="grid gap-4 lg:grid-cols-[1.1fr_1fr]">
+                            <div className="space-y-3">
+                              <div className={timing.length ? "grid gap-3 md:grid-cols-2" : "grid gap-3"}>
+                                <div className="rounded-xl border border-cyan/25 bg-cyan/5 px-3 py-2.5">
+                                  <p className="text-xs font-semibold text-cyan">{copy.whySelected}</p>
+                                  <ExplanationItems items={selectionExplanations} emptyText={copy.noSelectionEvidence} />
+                                  {selectionExplanations.length > 0 ? (
+                                    <p className="mt-2 text-xs text-secondary-text">{copy.overallQuality}{evidenceLabel(language, selectionQuality)}</p>
+                                  ) : null}
+                                </div>
+                                {timing.length > 0 && (
+                                  <div className="space-y-3 rounded-xl border border-border bg-surface px-3 py-2.5">
+                                    {[{ title: copy.whyNow, rows: developments }, { title: copy.outlook, rows: outlook }]
+                                      .map(({ title, rows }) => rows.length > 0 && (
+                                        <div key={title}>
+                                          <p className="text-xs font-semibold text-foreground">{title}</p>
+                                          <ExplanationItems items={rows} emptyText={copy.noTimingEvidence} />
+                                        </div>
+                                      ))}
                                   </div>
-                                  {timing.length > 0 && (
-                                    <div className="space-y-3 rounded-xl border border-border bg-surface px-3 py-2.5">
-                                      {[{ title: copy.whyNow, rows: developments }, { title: copy.outlook, rows: outlook }]
-                                        .map(({ title, rows }) => rows.length > 0 && (
-                                          <div key={title}>
-                                            <p className="text-xs font-semibold text-foreground">{title}</p>
-                                            <ExplanationItems items={rows} emptyText={copy.noTimingEvidence} />
+                                )}
+                              </div>
+                              {showSummary && (
+                                <div>
+                                  <p className="text-xs font-semibold text-secondary-text">{copy.summary}</p>
+                                  <p className="mt-1 text-sm leading-6 text-foreground">{factorText(language, summary)}</p>
+                                </div>
+                              )}
+                              <div>
+                                <p className="text-xs font-semibold text-secondary-text">{copy.signal}</p>
+                                <p className="mt-1 text-sm text-foreground">{getSignal(language, item)}</p>
+                                <button
+                                  className="mt-2 rounded-lg border border-cyan/40 px-3 py-1.5 text-xs font-semibold text-cyan transition-colors hover:bg-cyan/10"
+                                  type="button"
+                                  onClick={() => handleAnalyzeCandidate(item)}
+                                >
+                                  {copy.deepAnalysis}
+                                </button>
+                              </div>
+                              {item.dsaAnalysisSummary ? (
+                                <div>
+                                  <p className="text-xs font-semibold text-secondary-text">{copy.enrichedSummary}</p>
+                                  <p className="mt-1 text-sm leading-6 text-foreground">
+                                    {formatEnrichmentSummary(language, item.dsaAnalysisSummary)}
+                                  </p>
+                                </div>
+                              ) : null}
+                              {llmInsightAvailable ? (
+                                <div>
+                                  <p className="text-xs font-semibold text-secondary-text">{copy.llmInsights}</p>
+                                  <p className="mt-1 text-sm leading-6 text-foreground">{item.llmThesis || item.reason}</p>
+                                  <p className="mt-1 text-xs text-secondary-text">
+                                    {copy.sector} {item.llmSector || '-'} {copy.themeLabel} {item.llmTheme || '-'} {copy.confidenceLabel} {formatPercent(item.llmConfidence)}
+                                  </p>
+                                </div>
+                              ) : null}
+                              <div>
+                                <p className="text-xs font-semibold text-secondary-text">{copy.riskFlags}</p>
+                                <p className="mt-1 text-sm text-foreground">
+                                  {[...(item.riskFlags || []), ...(item.llmRisks || [])].length
+                                    ? [...(item.riskFlags || []), ...(item.llmRisks || [])].join(language === 'en' ? ', ' : '，')
+                                    : copy.none}
+                                </p>
+                              </div>
+                              {item.riskSummary ? (
+                                <div>
+                                  <p className="text-xs font-semibold text-secondary-text">{copy.riskSummary}</p>
+                                  <p className="mt-1 text-sm text-foreground">{item.riskSummary}</p>
+                                </div>
+                              ) : null}
+                            </div>
+                            <div className="space-y-3">
+                              <div>
+                                <p className="text-xs font-semibold text-secondary-text">{copy.factors}</p>
+                                <div className="mt-2 grid grid-cols-2 gap-2">
+                                  {factors.length > 0 ? (
+                                    factors.map(([key, value]) => {
+                                      const pctWidth = Math.min(100, Math.max(4, Number(value) || 0));
+                                      return (
+                                        <div key={key} className="rounded-lg border border-border bg-card px-3 py-2">
+                                          <div className="flex items-center justify-between gap-2">
+                                            <span className="block text-xs text-secondary-text">{getFactorLabel(language, key)}</span>
+                                            <span className="font-mono text-sm font-semibold text-foreground">{formatNumber(value)}</span>
                                           </div>
-                                        ))}
-                                    </div>
+                                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                                            <div
+                                              className={`h-full rounded-full ${factorBarColorClass(Number(value) || 0)}`}
+                                              style={{ width: `${pctWidth}%` }}
+                                            />
+                                          </div>
+                                        </div>
+                                      );
+                                    })
+                                  ) : (
+                                    <span className="text-sm text-secondary-text">{copy.noFactors}</span>
                                   )}
                                 </div>
-                                {showSummary && (
-                                  <div>
-                                    <p className="text-xs font-semibold text-secondary-text">{copy.summary}</p>
-                                    <p className="mt-1 text-sm leading-6 text-foreground">{factorText(language, summary)}</p>
-                                  </div>
-                                )}
-                                <div>
-                                  <p className="text-xs font-semibold text-secondary-text">{copy.signal}</p>
-                                  <p className="mt-1 text-sm text-foreground">{getSignal(language, item)}</p>
-                                  <button
-                                    className="mt-2 rounded-lg border border-cyan/40 px-3 py-1.5 text-xs font-semibold text-cyan transition-colors hover:bg-cyan/10"
-                                    type="button"
-                                    onClick={() => handleAnalyzeCandidate(item)}
-                                  >
-                                    {copy.deepAnalysis}
-                                  </button>
-                                </div>
-                                {item.dsaAnalysisSummary ? (
-                                  <div>
-                                    <p className="text-xs font-semibold text-secondary-text">{copy.enrichedSummary}</p>
-                                    <p className="mt-1 text-sm leading-6 text-foreground">
-                                      {formatEnrichmentSummary(language, item.dsaAnalysisSummary)}
-                                    </p>
-                                  </div>
-                                ) : null}
-                                {llmInsightAvailable ? (
-                                  <div>
-                                    <p className="text-xs font-semibold text-secondary-text">{copy.llmInsights}</p>
-                                    <p className="mt-1 text-sm leading-6 text-foreground">{item.llmThesis || item.reason}</p>
-                                    <p className="mt-1 text-xs text-secondary-text">
-                                      {copy.sector} {item.llmSector || '-'} {copy.themeLabel} {item.llmTheme || '-'} {copy.confidenceLabel} {formatPercent(item.llmConfidence)}
-                                    </p>
-                                  </div>
-                                ) : null}
-                                <div>
-                                  <p className="text-xs font-semibold text-secondary-text">{copy.riskFlags}</p>
-                                  <p className="mt-1 text-sm text-foreground">
-                                    {[...(item.riskFlags || []), ...(item.llmRisks || [])].length
-                                      ? [...(item.riskFlags || []), ...(item.llmRisks || [])].join(language === 'en' ? ', ' : '，')
-                                      : copy.none}
-                                  </p>
-                                </div>
-                                {item.riskSummary ? (
-                                  <div>
-                                    <p className="text-xs font-semibold text-secondary-text">{copy.riskSummary}</p>
-                                    <p className="mt-1 text-sm text-foreground">{item.riskSummary}</p>
-                                  </div>
-                                ) : null}
                               </div>
-                              <div className="space-y-3">
-                                <div>
-                                  <p className="text-xs font-semibold text-secondary-text">{copy.factors}</p>
-                                  <div className="mt-2 grid grid-cols-2 gap-2">
-                                    {factors.length > 0 ? (
-                                      factors.map(([key, value]) => {
-                                        const pctWidth = Math.min(100, Math.max(4, Number(value) || 0));
-                                        return (
-                                          <div key={key} className="rounded-lg border border-border bg-card px-3 py-2">
-                                            <div className="flex items-center justify-between gap-2">
-                                              <span className="block text-xs text-secondary-text">{getFactorLabel(language, key)}</span>
-                                              <span className="font-mono text-sm font-semibold text-foreground">{formatNumber(value)}</span>
-                                            </div>
-                                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-surface">
-                                              <div
-                                                className={`h-full rounded-full ${factorBarColorClass(Number(value) || 0)}`}
-                                                style={{ width: `${pctWidth}%` }}
-                                              />
-                                            </div>
-                                          </div>
-                                        );
-                                      })
-                                    ) : (
-                                      <span className="text-sm text-secondary-text">{copy.noFactors}</span>
-                                    )}
-                                  </div>
-                                </div>
-                                <div>
-                                  <p className="text-xs font-semibold text-secondary-text">
-                                    {activeResultMarket === 'us' ? copy.usEstimatedAmount : copy.amount}
-                                  </p>
-                                  <p className="mt-1 text-sm text-foreground">{formatAmount(language, item.amount, activeResultMarket)}</p>
-                                </div>
-                                {item.llmWatchItems?.length ? (
-                                  <div>
-                                    <p className="text-xs font-semibold text-secondary-text">{copy.watchItems}</p>
-                                    <p className="mt-1 text-sm text-foreground">{item.llmWatchItems.join(language === 'en' ? ', ' : '，')}</p>
-                                  </div>
-                                ) : null}
-                                {item.llmCatalysts?.length && !outlook.some((row) => row.code === 'llm_catalyst') ? (
-                                  <div>
-                                    <p className="text-xs font-semibold text-secondary-text">{copy.catalysts}</p>
-                                    <p className="mt-1 text-sm text-foreground">{item.llmCatalysts.join(language === 'en' ? ', ' : '，')}</p>
-                                  </div>
-                                ) : null}
-                                {dsaNews.length > 0 && (
-                                  <div>
-                                    <p className="text-xs font-semibold text-secondary-text">{copy.relatedNews}</p>
-                                    <ul className="mt-1 space-y-1 text-sm text-foreground">
-                                      {dsaNews.slice(0, 3).map((newsItem, newsIndex) => (
-                                        <li key={`${item.code}-dsa-news-${newsIndex}`}>
-                                          {newsItem.title || newsItem.snippet || '-'}
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                )}
-                                {dsaEvents.length > 0 && (
-                                  <div>
-                                    <p className="text-xs font-semibold text-secondary-text">{copy.events}</p>
-                                    <ul className="mt-1 space-y-1 text-sm text-foreground">
-                                      {dsaEvents.slice(0, 3).map((eventItem, eventIndex) => (
-                                        <li key={`${item.code}-dsa-event-${eventIndex}`}>
-                                          {eventItem.title || eventItem.snippet || '-'}
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                )}
-                                {dsaWarnings.length > 0 ? (
-                                  <div>
-                                    <p className="text-xs font-semibold text-secondary-text">{copy.enrichmentNotices}</p>
-                                    <p className="mt-1 text-sm text-secondary-text">{dsaWarnings.join(language === 'en' ? ', ' : '，')}</p>
-                                  </div>
-                                ) : null}
+                              <div>
+                                <p className="text-xs font-semibold text-secondary-text">
+                                  {activeResultMarket === 'us' ? copy.usEstimatedAmount : copy.amount}
+                                </p>
+                                <p className="mt-1 text-sm text-foreground">{formatAmount(language, item.amount, activeResultMarket)}</p>
                               </div>
+                              {item.llmWatchItems?.length ? (
+                                <div>
+                                  <p className="text-xs font-semibold text-secondary-text">{copy.watchItems}</p>
+                                  <p className="mt-1 text-sm text-foreground">{item.llmWatchItems.join(language === 'en' ? ', ' : '，')}</p>
+                                </div>
+                              ) : null}
+                              {item.llmCatalysts?.length && !outlook.some((row) => row.code === 'llm_catalyst') ? (
+                                <div>
+                                  <p className="text-xs font-semibold text-secondary-text">{copy.catalysts}</p>
+                                  <p className="mt-1 text-sm text-foreground">{item.llmCatalysts.join(language === 'en' ? ', ' : '，')}</p>
+                                </div>
+                              ) : null}
+                              {dsaNews.length > 0 && (
+                                <div>
+                                  <p className="text-xs font-semibold text-secondary-text">{copy.relatedNews}</p>
+                                  <ul className="mt-1 space-y-1 text-sm text-foreground">
+                                    {dsaNews.slice(0, 3).map((newsItem, newsIndex) => (
+                                      <li key={`${item.code}-dsa-news-${newsIndex}`}>
+                                        {newsItem.title || newsItem.snippet || '-'}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                              {dsaEvents.length > 0 && (
+                                <div>
+                                  <p className="text-xs font-semibold text-secondary-text">{copy.events}</p>
+                                  <ul className="mt-1 space-y-1 text-sm text-foreground">
+                                    {dsaEvents.slice(0, 3).map((eventItem, eventIndex) => (
+                                      <li key={`${item.code}-dsa-event-${eventIndex}`}>
+                                        {eventItem.title || eventItem.snippet || '-'}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                              {dsaWarnings.length > 0 ? (
+                                <div>
+                                  <p className="text-xs font-semibold text-secondary-text">{copy.enrichmentNotices}</p>
+                                  <p className="mt-1 text-sm text-secondary-text">{dsaWarnings.join(language === 'en' ? ', ' : '，')}</p>
+                                </div>
+                              ) : null}
                             </div>
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ) : null}
+                  </Fragment>
+                );
+              })}
+            </TableBody>
+          </Table>
           )}
           </>
         )}
-        </section>
+        </Card>
       ) : null}
 
-      <section className="rounded-2xl border border-border/80 bg-card/95 p-4 shadow-soft-card">
+      <Card as="section" className="p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <Clock3 className="h-4 w-4 text-cyan" />
@@ -2716,7 +2719,7 @@ const StockScreeningPage: React.FC = () => {
             ))}
           </div>
         )}
-      </section>
+      </Card>
     </AppPage>
   );
 };

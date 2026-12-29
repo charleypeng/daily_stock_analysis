@@ -7,6 +7,7 @@ import { UiLanguageProvider, useUiLanguage } from '../../contexts/UiLanguageCont
 import { UI_LANGUAGE_STORAGE_KEY } from '../../utils/uiLanguage';
 import { useAgentChatStore } from '../agentChatStore';
 import type { ActiveStockContext, ChatSessionDetail } from '../../api/agent';
+import type { AgentBackend } from '../../types/agentRuntime';
 
 vi.mock('../../api/agent', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/agent')>();
@@ -45,7 +46,7 @@ function createStreamResponse(lines: string[]) {
 function accepted(
   requestId: string,
   sessionId = 'session-test',
-  backend: 'litellm' = 'litellm',
+  backend: AgentBackend = 'litellm',
 ) {
   return `data: ${JSON.stringify({
     type: 'accepted',
@@ -130,6 +131,27 @@ function openStream() {
 }
 
 describe('agentChatStore authoritative session owner', () => {
+  it.each(['dsh_cli', 'codex_cli', 'claude_code_cli', 'opencode_cli'] as const)('keeps the selected %s runtime and timing', async (backend) => {
+    vi.mocked(agentApi.chatStream).mockResolvedValueOnce(createStreamResponse([
+      accepted('agents', 'session-test', backend),
+      'data: {"type":"done","success":true,"content":"ok","duration_ms":1250,"reused_reads":2}',
+    ]));
+    await useAgentChatStore.getState().startStream({ backend, mode: 'full', message: 'AAPL', request_id: 'agents' });
+    expect(useAgentChatStore.getState().messages.at(-1)).toMatchObject({
+      role: 'assistant', backend, durationMs: 1250, reusedReads: 2,
+    });
+  });
+
+  it('rejects an acknowledgement for a different backend without losing the draft', async () => {
+    vi.mocked(agentApi.chatStream).mockResolvedValueOnce(createStreamResponse([
+      accepted('agents', 'session-test', 'litellm'),
+      'data: {"type":"done","success":true,"content":"unexpected"}',
+    ]));
+    await useAgentChatStore.getState().startStream({ backend: 'codex_cli', message: 'AAPL', request_id: 'agents' });
+    expect(useAgentChatStore.getState().messages).toEqual([]);
+    expect(useAgentChatStore.getState().chatError).toBeTruthy();
+  });
+
   it.each(['switch', 'new'] as const)('ignores old initialization after %s changes its route owner', async (action) => {
     localStorage.setItem('dsa_chat_session_id', 'session-test');
     useAgentChatStore.setState({ hasInitialLoad: false });
@@ -433,6 +455,20 @@ describe('agentChatStore.startStream', () => {
     else expect(state.chatError).not.toBeNull();
   });
 
+  it('respects explicit server refusal to stop even when a CLI runtime was selected', async () => {
+    const stream = openStream();
+    const pending = useAgentChatStore.getState().startStream({
+      message: 'clarify', backend: 'codex_cli', request_id: 'clarify',
+    });
+    expect(useAgentChatStore.getState().canStopStream).toBe(true);
+    const event = JSON.parse(accepted('clarify', 'session-test', 'codex_cli').slice(6));
+    stream.send('data: ' + JSON.stringify({ ...event, can_stop: false }) + '\n');
+    await vi.waitFor(() => expect(useAgentChatStore.getState().messages).toHaveLength(1));
+    expect(useAgentChatStore.getState().canStopStream).toBe(false);
+    stream.finish();
+    await pending;
+  });
+
   it('preserves the current request conflict before accepted without accepting a message or selection', async () => {
     useAgentChatStore.setState({ selectedSkillIds: ['risk'] });
     vi.mocked(agentApi.chatStream).mockResolvedValue(createStreamResponse([
@@ -483,7 +519,11 @@ describe('agentChatStore.startStream', () => {
     expect(ac.signal.aborted).toBe(true);
   });
 
-  it('does not create a session or user message when stopped before accepted', async () => {
+  it.each([
+    { backend: 'litellm', external: false },
+    { backend: 'codex_cli', external: true },
+    { backend: 'litellm', role_backends: { technical: 'dsh_cli' }, external: true },
+  ] as const)('tracks cancellation availability for $backend and its roles before acceptance', async ({ external, ...runtime }) => {
     vi.mocked(agentApi.chatStream).mockImplementation((_payload, options) => (
       new Promise((_resolve, reject) => {
         options?.signal?.addEventListener('abort', () => {
@@ -493,6 +533,8 @@ describe('agentChatStore.startStream', () => {
     ));
 
     const streamPromise = useAgentChatStore.getState().startStream({
+      ...runtime,
+      mode: 'full',
       message: '立即停止',
       session_id: 'session-test',
       request_id: 'request-before-accepted',
@@ -501,9 +543,11 @@ describe('agentChatStore.startStream', () => {
 
     expect(useAgentChatStore.getState().messages).toEqual([]);
     expect(useAgentChatStore.getState().sessions).toEqual([]);
+    expect(useAgentChatStore.getState().canStopStream).toBe(external);
     await useAgentChatStore.getState().stopStream();
     await streamPromise;
 
+    expect(useAgentChatStore.getState().canStopStream).toBe(false);
     expect(useAgentChatStore.getState().messages).toEqual([]);
     expect(useAgentChatStore.getState().chatError).toBeNull();
   });

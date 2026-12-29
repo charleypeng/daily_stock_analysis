@@ -3,6 +3,7 @@ import { API_BASE_URL } from '../utils/constants';
 import { createApiError, createParsedApiError, isApiRequestError, parseApiError } from './error';
 import { toCamelCase } from './utils';
 import type { AgentBackendStatusResponse } from '../types/systemConfig';
+import type { AgentMode, AgentRuntime } from '../types/agentRuntime';
 
 export interface ChatStreamOptions {
   signal?: AbortSignal;
@@ -15,7 +16,7 @@ export function isAbortError(error: unknown): boolean {
     && error.name === 'AbortError';
 }
 
-export interface ChatRequest {
+export interface ChatRequest extends AgentRuntime {
   message: string;
   skills?: string[];
 }
@@ -96,22 +97,38 @@ export function decodeChatState(payload: unknown, source: 'detail' | 'accepted' 
   };
 }
 
-export interface ChatResponse extends ChatStateFields {
+export interface ChatResponse extends ChatStateFields, AgentRuntime {
   trace_id?: string | null;
   success: boolean;
   content: string;
   session_id: string;
   error?: string;
+  error_code?: string | null;
+  duration_ms?: number;
+  reused_reads?: number;
   session_state?: { selected_skill_ids: string[] | null };
 }
 
-export type AgentStatusResponse = AgentBackendStatusResponse;
+export interface AgentStatusResponse extends AgentBackendStatusResponse {
+  options?: AgentBackendStatusResponse[];
+  mode?: AgentMode;
+  cliConcurrency?: number;
+  debateEnabled?: boolean;
+  singleAllowed?: boolean;
+}
 
 export interface SkillInfo {
   id: string;
   name: string;
   description: string;
   category?: string | null;
+  revision?: {
+    name: string;
+    version: string;
+    source: 'builtin' | 'local';
+    markets: string[];
+    sha256: string;
+  } | null;
 }
 
 export interface SkillsResponse {
@@ -154,8 +171,9 @@ export const agentApi = {
     const response = await apiClient.get<SkillsResponse>('/api/v1/agent/skills');
     return response.data;
   },
-  async getStatus(): Promise<AgentStatusResponse> {
-    const response = await apiClient.get<Record<string, unknown>>('/api/v1/agent/status');
+  async getStatus(includeOptions = false): Promise<AgentStatusResponse> {
+    const url = includeOptions ? '/api/v1/agent/status?include_options=true' : '/api/v1/agent/status';
+    const response = await apiClient.get<Record<string, unknown>>(url);
     return toCamelCase<AgentStatusResponse>(response.data);
   },
   async getChatSessions(limit = 50): Promise<ChatSessionItem[]> {

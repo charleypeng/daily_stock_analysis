@@ -146,6 +146,7 @@ async function buildRealComponentFixture(): Promise<{
     root: fixtureDir,
     base: './',
     configFile: false,
+    resolve: { alias: { '@': sourceRoot } },
     publicDir: false,
     logLevel: 'warn',
     plugins: [tailwindcss(), react()],

@@ -267,14 +267,15 @@ describe('TokenUsagePage', () => {
       todayRequest.resolve({ data: todayResponse });
     });
 
-    expect(await screen.findByText('900')).toBeInTheDocument();
+    const total = (await screen.findByText('总 tokens')).closest('[data-slot="card"]');
+    expect(total).toHaveTextContent('900');
 
     await act(async () => {
       monthRequest.resolve({ data: dashboardResponse });
     });
 
     await waitFor(() => {
-      expect(screen.getByText('900')).toBeInTheDocument();
+      expect(screen.getByText('总 tokens').closest('[data-slot="card"]')).toHaveTextContent('900');
     });
     expect(screen.queryByText('400')).not.toBeInTheDocument();
   });
@@ -292,8 +293,8 @@ describe('TokenUsagePage', () => {
     } });
     renderPage();
     expect(await screen.findByText('1 次调用未计价')).toBeInTheDocument();
-    expect(screen.getByText('已报费用 · USD').parentElement).toHaveTextContent('—');
-    expect(screen.getByText('$0.000012')).toBeInTheDocument();
+    expect(screen.getByText('已报费用 · USD').closest('[data-slot="card"]')).toHaveTextContent('—');
+    expect(screen.getByRole('table', { name: '模型用量' })).toHaveTextContent('$0.000012');
     const recent = screen.getByRole('table', { name: '最近调用' });
     expect(recent).toHaveTextContent('$0.00');
     expect(recent).toHaveTextContent('路由模型 research');

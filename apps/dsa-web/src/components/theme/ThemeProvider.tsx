@@ -1,19 +1,19 @@
-import type React from 'react';
+import { useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { ThemeProvider as NextThemesProvider } from 'next-themes';
+import { usePreference } from '../../hooks/usePreference';
+import { PaletteContext, palettes } from './palette';
 
-type ThemeProviderProps = {
-  children: React.ReactNode;
-};
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const [palette, setPalette] = usePreference('dsa.palette', palettes);
+  const value = useMemo(() => ({ palette, setPalette }), [palette, setPalette]);
 
-export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
+  useLayoutEffect(() => {
+    document.documentElement.dataset.palette = palette;
+  }, [palette]);
+
   return (
-    <NextThemesProvider
-      attribute="class"
-      defaultTheme="dark"
-      enableSystem
-      disableTransitionOnChange
-    >
-      {children}
+    <NextThemesProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
+      <PaletteContext.Provider value={value}>{children}</PaletteContext.Provider>
     </NextThemesProvider>
   );
-};
+}

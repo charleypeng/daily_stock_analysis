@@ -1,9 +1,10 @@
+import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '../components/ui/table';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Database, RefreshCw, Settings2, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { dataCapabilityApi } from '../api/dataCapability';
-import { AppPage, Badge, Button, Card, EmptyState, InlineAlert, Loading, PageHeader } from '../components/common';
+import { AppPage, Badge, Button, Card, EmptyState, InlineAlert, Loading, PageHeader, StatCard } from '../components/common';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import type { DataCapabilityOverview, DatasetQualityStatus, ProviderCapabilityStatus } from '../types/dataCapability';
 import { formatDateTime } from '../utils/format';
@@ -37,16 +38,6 @@ function formatDatasetSources(dataset: DataCapabilityOverview['datasets'][number
     if (sources.length) return sources.join(' / ');
   }
   return dataset.source || '--';
-}
-
-function SummaryTile({ label, value, note }: { label: string; value: number; note: string }) {
-  return (
-    <div className="rounded-xl border border-border/75 bg-card/85 px-4 py-3">
-      <div className="text-xs text-secondary-text">{label}</div>
-      <div className="mt-2 text-2xl font-semibold text-foreground">{value}</div>
-      <div className="mt-1 text-xs text-muted-text">{note}</div>
-    </div>
-  );
 }
 
 const DataCenterPage: React.FC = () => {
@@ -95,20 +86,24 @@ const DataCenterPage: React.FC = () => {
   }, [overview]);
 
   return (
-    <AppPage className="space-y-5">
-      <PageHeader eyebrow="Data Center" title={t('dataCenter.title')} description={t('dataCenter.description')} />
-
-      <div className="flex justify-end gap-2">
-        <Link
-          to="/settings"
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-transparent px-3 text-sm font-medium text-secondary-text transition-all hover:bg-hover hover:text-foreground"
-        >
-          <Settings2 className="h-4 w-4" />{t('dataCenter.openSettings')}
-        </Link>
-        <Button size="sm" variant="secondary" isLoading={loading} loadingText={t('dataCenter.refreshing')} onClick={() => void load()}>
-          <RefreshCw className="h-4 w-4" />{t('dataCenter.refresh')}
-        </Button>
-      </div>
+    <AppPage className="space-y-4">
+      <PageHeader
+        title={t('dataCenter.title')}
+        description={t('dataCenter.description')}
+        actions={(
+          <div className="flex justify-end gap-2">
+            <Link
+              to="/settings"
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-transparent px-3 text-sm font-medium text-secondary-text transition-all hover:bg-hover hover:text-foreground"
+            >
+              <Settings2 className="h-4 w-4" />{t('dataCenter.openSettings')}
+            </Link>
+            <Button size="sm" variant="secondary" isLoading={loading} loadingText={t('dataCenter.refreshing')} onClick={() => void load()}>
+              <RefreshCw className="h-4 w-4" />{t('dataCenter.refresh')}
+            </Button>
+          </div>
+        )}
+      />
 
       {error ? (
         <InlineAlert
@@ -131,16 +126,16 @@ const DataCenterPage: React.FC = () => {
             <InlineAlert variant="warning" title={t('dataCenter.partialTitle')} message={overview.warnings.join(' · ')} />
           ) : null}
 
-          <div className="grid gap-3 md:grid-cols-3">
-            <SummaryTile label={t('dataCenter.configuredProviders')} value={summary.configured} note={`${overview.providers.length} ${t('dataCenter.totalProviders')}`} />
-            <SummaryTile label={t('dataCenter.healthyDatasets')} value={summary.healthy} note={`${overview.datasets.length} ${t('dataCenter.totalDatasets')}`} />
-            <SummaryTile label={t('dataCenter.attentionDatasets')} value={summary.attention} note={t('dataCenter.attentionNote')} />
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 [&>*:last-child]:col-span-2 md:[&>*:last-child]:col-span-1">
+            <StatCard label={t('dataCenter.configuredProviders')} value={summary.configured} hint={`${overview.providers.length} ${t('dataCenter.totalProviders')}`} />
+            <StatCard label={t('dataCenter.healthyDatasets')} value={summary.healthy} hint={`${overview.datasets.length} ${t('dataCenter.totalDatasets')}`} />
+            <StatCard label={t('dataCenter.attentionDatasets')} value={summary.attention} valueClassName={summary.attention > 0 ? 'text-warning' : undefined} hint={t('dataCenter.attentionNote')} />
           </div>
 
           <Card title={t('dataCenter.providers')} subtitle={formatDateTime(overview.asOf)} variant="bordered" padding="md">
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
               {overview.providers.map((provider) => (
-                <div key={provider.name} className="rounded-xl border border-border/70 bg-surface/60 p-3">
+                <div key={provider.name} className="min-w-0 rounded-lg bg-muted/60 p-3 [overflow-wrap:anywhere]">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="truncate font-semibold text-foreground">{provider.label || provider.name}</div>
@@ -158,38 +153,36 @@ const DataCenterPage: React.FC = () => {
             </div>
           </Card>
 
-          <Card title={t('dataCenter.datasetQuality')} subtitle="Quality" variant="bordered" padding="md">
+          <Card title={t('dataCenter.datasetQuality')} variant="bordered" padding="md">
             {overview.datasets.length === 0 ? (
               <EmptyState title={t('dataCenter.noDatasetQuality')} />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[720px] text-left text-sm">
-                  <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
-                    <tr>
-                      <th className="px-3 py-2 font-medium">{t('dataCenter.dataset')}</th>
-                      <th className="px-3 py-2 font-medium">{t('dataCenter.status')}</th>
-                      <th className="px-3 py-2 font-medium">{t('dataCenter.source')}</th>
-                      <th className="px-3 py-2 font-medium">{t('dataCenter.lastSuccess')}</th>
-                      <th className="px-3 py-2 font-medium">{t('dataCenter.notes')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/40">
-                    {overview.datasets.map((dataset) => (
-                      <tr key={dataset.dataset}>
-                        <td className="px-3 py-3 font-mono text-foreground">{dataset.dataset}</td>
-                        <td className="px-3 py-3"><Badge variant={statusVariant(dataset.status)}>{dataset.status}</Badge></td>
-                        <td className="px-3 py-3 text-secondary-text">{formatDatasetSources(dataset)}</td>
-                        <td className="px-3 py-3 text-secondary-text">{dataset.lastSuccess ? formatDateTime(dataset.lastSuccess) : '--'}</td>
-                        <td className="px-3 py-3 text-secondary-text">{[dataset.lastError, ...dataset.warnings].filter(Boolean).join(' · ') || '--'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table aria-label={t('dataCenter.datasetQuality')} className="w-full min-w-[720px] text-left">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t('dataCenter.dataset')}</TableHead>
+                    <TableHead>{t('dataCenter.status')}</TableHead>
+                    <TableHead>{t('dataCenter.source')}</TableHead>
+                    <TableHead>{t('dataCenter.lastSuccess')}</TableHead>
+                    <TableHead>{t('dataCenter.notes')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {overview.datasets.map((dataset) => (
+                    <TableRow key={dataset.dataset}>
+                      <TableCell className="px-3 py-3 font-mono text-foreground">{dataset.dataset}</TableCell>
+                      <TableCell className="px-3 py-3"><Badge variant={statusVariant(dataset.status)}>{dataset.status}</Badge></TableCell>
+                      <TableCell className="max-w-64 whitespace-normal text-secondary-text [overflow-wrap:anywhere]">{formatDatasetSources(dataset)}</TableCell>
+                      <TableCell className="px-3 py-3 text-secondary-text">{dataset.lastSuccess ? formatDateTime(dataset.lastSuccess) : '--'}</TableCell>
+                      <TableCell className="min-w-48 whitespace-normal text-secondary-text [overflow-wrap:anywhere]">{[dataset.lastError, ...dataset.warnings].filter(Boolean).join(' · ') || '--'}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             )}
           </Card>
 
-          <Card title={t('dataCenter.priorities')} subtitle="Routing" variant="bordered" padding="md">
+          <Card title={t('dataCenter.priorities')} variant="bordered" padding="md">
             {overview.priorities.length === 0 ? (
               <EmptyState icon={<TriangleAlert className="h-6 w-6" />} title={t('dataCenter.noPriorities')} />
             ) : (

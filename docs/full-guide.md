@@ -250,14 +250,14 @@ daily_stock_analysis/
 | 变量名 | 说明 | 默认值 | 必填 |
 |--------|------|--------|:----:|
 | `GENERATION_BACKEND` | 普通分析生成后端；支持 `litellm` 或显式 opt-in 的 `codex_cli` / `claude_code_cli` / `opencode_cli`（experimental/limited） | `litellm` | 否 |
-| `OPENCODE_CLI_MODEL` | `GENERATION_BACKEND=opencode_cli` 时可选传给 OpenCode `--model` 的模型覆盖；留空则使用本机 OpenCode 默认模型，认证和模型可用性由本机 OpenCode 配置负责 | 空 | 否 |
+| `OPENCODE_CLI_MODEL` | OpenCode 报告和 Agent 共用的 `provider/model`，留空由 CLI 选择 | 空 | 否 |
 | `GENERATION_FALLBACK_BACKEND` | backend 级 fallback；未配置默认 `litellm`，空值禁用，self fallback 解析为 no-op | `litellm` | 否 |
 | `GENERATION_BACKEND_TIMEOUT_SECONDS` | 单次 generation backend 调用超时秒数，主要用于本地 CLI backend；范围 `1-3600` | `300` | 否 |
 | `GENERATION_BACKEND_MAX_OUTPUT_BYTES` | 单次本地 CLI backend 诊断 stdout/stderr 与最终响应捕获总上限；`--output-last-message` 重复打印到 stdout 的最终响应不重复计入；范围 `1-33554432` | `1048576` | 否 |
 | `GENERATION_BACKEND_MAX_CONCURRENCY` | generation backend 全局并发上限；范围 `1-16`，不改变 LiteLLM Router / `MAX_WORKERS` 行为 | `1` | 否 |
 | `LOCAL_CLI_BACKEND_MAX_CONCURRENCY` | 本地 CLI backend 并发上限；范围 `1-4`，有效并发取它与 `GENERATION_BACKEND_MAX_CONCURRENCY` 的较小值 | `1` | 否 |
-| `AGENT_BACKEND` | 问股 Chat 执行方式：`auto`（推荐，保持默认 LiteLLM）或 `litellm` | `auto` | 否 |
-| `AGENT_GENERATION_BACKEND` | Agent Chat 生成后端；Web 设置页仅暴露 `auto|litellm`，手写 local CLI backend 会返回 unsupported tool-calling 诊断 | `auto` | 否 |
+| `AGENT_BACKEND` | 问股与 Agent 分析默认执行方式。`auto` / `litellm` / `codex_cli` / `dsh_cli` / `claude_code_cli` / `opencode_cli` | `auto` | 否 |
+| `AGENT_GENERATION_BACKEND` | 兼容旧的原生工具调用路由，保留 `auto` 或 `litellm`。选择外部程序请用 `AGENT_BACKEND` | `auto` | 否 |
 | `AGENT_SKILL_CONCURRENCY` | `specialist` 模式策略专家 worker 并发上限，范围 `1-4`；最多选择 4 个策略，默认 3 个并发，第 4 个进入下一批次并共享整体超时预算 | `3` | 否 |
 | `AGENT_DATA_TOOL_TIMEOUT_S` | Agent `data` 类工具默认超时秒数；同时作为 `market` 类工具（`get_market_indices` / `get_sector_rankings` 等网络数据调用）的类别默认；`0` 表示关闭，回退到全局预算；有效超时按 first-wins 解析：显式 per-run `tool_call_timeout_seconds` > 单工具显式 `timeout_seconds` > 类别默认 > 无限制，剩余 wall-clock 预算仅作不可突破的外层 cap，`inf`/`nan`/负数降级为「无限制」；超时为 best-effort 软中断：Python 线程无法被强制停止，handler 可能在超时后继续运行，超时结果标记 `retriable: false` 并写入 `non_retriable_tool_results` 阻断重试，且为仍在后台的 handler 武装协作取消信号（`is_tool_cancellation_requested()` 与既有 `check_tool_execution()` 检查点均响应，handler 从不轮询则行为不变）以尽量减小副作用 | `0` | 否 |
 | `AGENT_SEARCH_TOOL_TIMEOUT_S` | Agent `search` 类工具默认超时秒数；`0` 表示关闭，回退到全局预算 | `0` | 否 |
@@ -308,7 +308,39 @@ daily_stock_analysis/
 
 > 问股 single-agent 路径会在后台为 DeepSeek V4 thinking + tool-call 保存最近 3 条 provider trace，并按原时序回放 `reasoning_content` / tool 结果；该能力不新增配置项，不进入 Web 历史 API，Claude extended thinking 仅覆盖离线 plumbing，multi-agent trace 注入留作后续增强。
 
-> Codex App Server 问股后端已移除。`AGENT_BACKEND` 仅支持 `auto`（推荐，保持默认 LiteLLM）或 `litellm`。旧 `codex_app_server` 可加载、显示和导出，但执行请求在准备与接受提交前返回 `backend_removed`，不会自动切换模型、账号或 provider。请在「设置 → Agent 设置 → 问股生成方式」主动选择合法值并保存；已有旧值不阻止无关设置保存，显式保存或导入旧值则拒绝且不部分写入。状态与草稿预览只检查配置，不启动 Codex 命令或 schema/version 探针，也不调用模型。历史会话、股票身份、Skill、单/多 Agent 与 provider trace 保持原契约。独立 `GENERATION_BACKEND=codex_cli` 普通报告及其他 generation-only 不受此移除影响，仍需各自 CLI 及其原有依赖。
+### 在问股中使用外部 Agent
+
+「设置 → Agent 设置 → 问股生成方式」设置服务默认值。它适用于问股、采用 Agent 的个股分析和共用适配器的研究任务。普通生成和大盘复盘继续使用 `GENERATION_BACKEND`。选择 `auto` 可恢复原来的 LiteLLM 路由。显式设置 `AGENT_MODE=false` 会关闭问股，页面选择不能绕过它。
+
+在「问股」顶部选择主 Agent 和分析模式。单 Agent 独立回答，快速模式走技术面和决策，标准模式增加并行情报，完整模式再加风控，专家模式还会按策略调度专家。多角色模式下打开「角色分工」可以单独指定执行者。未指定的角色跟随主 Agent。切换或新建会话、刷新页面或点击恢复默认值会清除临时分工。服务端已指定模型的角色须保留原模型路由。
+
+| 选项 | 服务端程序 | 使用前准备 |
+| --- | --- | --- |
+| `codex_cli` | [Codex](https://developers.openai.com/codex/noninteractive/) | 以服务用户执行 `codex login`，保留该账户的 `~/.codex` |
+| `dsh_cli` | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.md) | 使用提供 `dsh headless --patch` 的版本和相应 Node 运行时。仅在服务用户的 `~/.dsh/.env` 设置 `DEEPSEEK_API_KEY`，文件权限建议为 600 |
+| `claude_code_cli` | [Claude Code](https://code.claude.com/docs/en/cli-reference) | 执行 `claude auth login`，保留服务用户的 `~/.claude` |
+| `opencode_cli` | [OpenCode](https://opencode.ai/docs/cli/) | 使用支持 `run --standalone --archived` 的版本。可执行 `opencode auth login`，保留 `~/.local/share/opencode`，需要固定模型时设置 `OPENCODE_CLI_MODEL` |
+
+Linux 或 Docker 运行服务的用户须能从 PATH 找到对应程序。容器内使用专用账户目录和只读程序挂载，可用 `docker compose exec -u dsa server codex login` 等命令登录。宿主机登录状态不会自动共享。不要在聊天、请求体或仓库里放凭据。状态检查只确认配置和程序可见性，不验证登录或扣费。旧 `codex_app_server` 加载、显示和导出仍可用，但执行会返回 `backend_removed`，保存或导入该值会被拒绝。
+
+**数据与费用**  选择外部服务会向该服务发送本轮角色所需的对话、分析上下文、工具结果及其有权使用的个人记忆或持仓。技术面和情报不接收私人记忆。CLI 只可向 DSA 申请已声明的只读工具。DSA 校验股票范围和参数，执行工具、预算控制和风控，不提供任意命令或交易写入。单轮可能多次调用模型。外部调用失败不会自动改投其他服务。次要环节失败时会标记缺失依据，关键环节失败时停止。
+
+**并发与时效**  两个本地并发上限取较小值，默认都是 1。如果主机与账户额度允许，可将 `GENERATION_BACKEND_MAX_CONCURRENCY` 和 `LOCAL_CLI_BACKEND_MAX_CONCURRENCY` 同时设为 2。CLI 排队和执行共用本次调用的时间预算。相同股票范围、工具和参数的成功市场数据查询只在本轮内复用，报价最多 10 秒，历史数据最多 60 秒。过期、不完整和失败结果、新闻、私人记忆、持仓和写操作不共享。使用外部 Agent 时，点击输入框旁的「停止分析」即可取消该轮排队和运行中的 CLI 任务。已提交的问题保留在历史里，取消操作不会生成失败回复。已发出的模型请求仍可能计费。
+
+**接口**  `GET /api/v1/agent/status?include_options=true` 返回可选程序、模式和并发上限。下列请求体适用于 `POST /api/v1/agent/chat` 和 `POST /api/v1/agent/chat/stream`。省略新增字段沿用服务默认值。流式响应的 `accepted` 确认选择，混合调用的阶段事件标明执行者，`done` 的 `duration_ms` 和 `reused_reads` 分别表示执行耗时和复用次数。
+
+```json
+{
+  "message": "Analyze AAPL",
+  "backend": "codex_cli",
+  "mode": "full",
+  "role_backends": {
+    "technical": "dsh_cli",
+    "intel": "opencode_cli",
+    "risk": "claude_code_cli"
+  }
+}
+```
 
 ### 通知渠道配置
 
@@ -658,53 +690,14 @@ docker run -d \
 
 ### Docker Compose 配置
 
-`docker-compose.yml` 使用 YAML 锚点复用配置：
-
-```yaml
-version: '3.8'
-
-x-common: &common
-  build:
-    context: ..
-    dockerfile: docker/Dockerfile
-  restart: unless-stopped
-  env_file:
-    - ../.env
-  environment:
-    - TZ=Asia/Shanghai
-  volumes:
-    - ../data:/app/data
-    - ../logs:/app/logs
-    - ../reports:/app/reports
-    - ../strategies:/app/strategies:ro
-  deploy:
-    resources:
-      limits:
-        memory: 1G
-      reservations:
-        memory: 512M
-
-services:
-  # 定时任务模式
-  analyzer:
-    <<: *common
-    container_name: stock-analyzer
-
-  # FastAPI 模式
-  server:
-    <<: *common
-    container_name: stock-server
-    command: ["python", "main.py", "--serve-only", "--host", "0.0.0.0", "--port", "${API_PORT:-8000}"]
-    ports:
-      - "${API_PORT:-8000}:${API_PORT:-8000}"
-```
+[实际配置](../docker/docker-compose.yml) 通过 YAML 锚点让 `server` 和 `analyzer` 共用镜像、数据目录与资源限制。只有 `server` 配有 HTTP 健康检查。启动命令和探针共用同一端口，优先使用 `API_PORT`，其次使用 `WEBUI_PORT`，默认值为 `8000`。容器显示 `healthy` 只说明 `/api/health` 已就绪。验收时还需单独核对模型和 Magpie 的访问权限。
 
 ### `.env` 与数据目录映射说明
 
 无论你使用 `docker run` 还是 Compose，都需要区分启动环境变量注入和运行时文件写入：
 
-- 环境变量注入：`--env-file .env` 或 Compose 的 `env_file`
-  作用：把 `.env` 中的键值作为容器启动时的环境变量传入 Python 进程。
+- 用 `--env-file .env` 或 Compose 的 `env_file: [../.env]` 将宿主机配置作为启动环境变量传入 Python 进程。
+- 管理员登录开关直接读取容器内的配置文件。启用单人记忆前，建议将 `ENV_FILE` 指向持久卷中的 `/app/data/runtime.env`，在该文件中设置 `ADMIN_AUTH_ENABLED=true`，先在私有网络内设置密码并检查未登录请求会被拒绝。
 - 运行时配置写入：不要把宿主机 `.env` 作为单文件 bind mount 覆盖容器内 `.env` 路径。Docker 会把单文件挂载目标作为 mount point，配置保存时的 `os.replace()` 原子更新可能失败并报 `Device or resource busy`，回退写入也可能受权限限制。
 
 默认 Compose 和 `docker run` 示例仅使用 `env_file` / `--env-file` 注入启动配置，不再把宿主机 `.env` 单文件挂载进容器。WebUI 设置页会在当前活跃 `.env` 文件缺少某些键时展示启动注入的同名环境变量作为兜底，避免 Docker 用户误以为配置完全未读取；但“导出 `.env`”仍只导出当前活跃配置文件内容。
@@ -1890,6 +1883,15 @@ Skill 观点评估使用同一盘中起算口径，新记录标记为 `skill-opi
 
 WebUI 与 FastAPI API 服务共用同一服务进程，启动后可在浏览器中完成配置管理、手动分析、任务进度查看、历史报告、回测、持仓管理和智能导入等操作。认证、云服务器访问和 API 调用细节见下方说明。
 
+### 研究工作台与主题
+
+- **外观**。在侧边栏底部打开「主题」，窄屏可直接用顶栏的主题按钮。选择深色、浅色或跟随系统，再选钴蓝、青绿、琥珀或紫罗兰。强调色用于导航和操作，报价与持仓收益保留红涨绿跌，零变动用中性色。
+- **布局**。桌面端可折叠侧边栏，按 `Ctrl+K`（macOS 为 `⌘K`）快速跳转。浏览器在本地保存外观模式（`theme`）、强调色（`dsa.palette`）和侧栏状态（`dsa.sidebar`）。这些偏好与服务端配置、报告语言相互独立。
+- **历史报告**。「报告价」是报告生成时记录的价格。四项策略点位均为无附加条件的单一数值、且报告价为正数时，可查看各点位相对报告价的百分比差值。区间、带单位或附条件的点位保留文字。标记过密时隐藏比例尺，点击「价格点位图」才加载日线。
+- **持仓**。代码旁显示报价币种，市值和盈亏各自带计价币种。横向滚动明细时，代码和账户保持可见。风险看板中的条长按原始权重绘制。行情或汇率信息不完整时，汇总未实现盈亏显示 `--`。
+- **回测**。鼠标悬停在样本复利曲线上可查看对应样本的日期和累计模拟收益。也可用 `Tab` 聚焦曲线，再用左右方向键逐个查看，按 `Esc` 回到最新样本。
+- **用量**。费用以服务端明确返回的美元金额为准。存在未计价调用时，页面提示缺失数量，避免将缺失金额计为零。
+
 ### FastAPI API 服务
 
 FastAPI 提供 RESTful API 服务，支持配置管理和触发分析。
@@ -2133,7 +2135,7 @@ A: 修改 `STOCK_LIST` 环境变量，多个代码推荐用英文逗号分隔。
 
 通过自选接口移除最后一个代码时，保存的 `STOCK_LIST=,` 表示显式空列表，各 API worker 都会读取到空列表。手动设置 `STOCK_LIST=` 会回退到当前进程的环境变量。
 
-自选增删及仅保存 `STOCK_LIST` 时，只热更新股票列表，保留其他运行时配置和容器环境覆盖。部分配置保存不会被已有的无关 LLM 渠道或模型选择错误阻断；修改模型、渠道、路由文件或相关凭据时仍会检查整个模型依赖关系。凡本次保存会启用 Agent 路径的也同样检查：把 `AGENT_BACKEND` / `AGENT_GENERATION_BACKEND` 切到 LiteLLM（含 `auto`）、设 `AGENT_MODE=true`、或在当前配置可由技能自动启用 Agent（未显式设置 `AGENT_MODE=false`、且存在可用的 Agent 安全 LiteLLM 工具路由）时配置非 `all` 的 `AGENT_SKILLS`——后两者走普通分析的 Agent 分支，自带 `LLMToolAdapter`，不受 `AGENT_BACKEND` 决定。显式设置 `AGENT_MODE=false` 或无可用 Agent 安全路由时，配置 `AGENT_SKILLS` 仅定制普通生成链路提示词，不启用 Agent，因此与仅关闭 `AGENT_MODE`、将 `AGENT_SKILLS` 设为 `all` 或空值以及无关键保存一样不受未使用 Agent 模型配置影响（显式修改 `AGENT_LITELLM_MODEL` 本身仍会校验）。已有的退役 `codex_app_server` 配置可保留，不阻断无关保存；显式保存或导入该退役值仍会被拒绝。已有模型错误需要另行修正，保存自选成功不代表模型配置有效。
+自选增删及仅保存 `STOCK_LIST` 时只热更新股票列表，保留其他运行时配置和容器环境覆盖。修改模型、渠道、路由或凭据仍校验模型依赖。切回 LiteLLM 或在原生路由下启用 Agent 模式、配置会自动启用 Agent 的技能时，会校验所需模型。外部 Agent 使用各自的 CLI 账户。无关设置保存允许保留退役值。保存自选成功不代表模型已可用。
 
 ### Q: GitHub Actions 没有执行？
 A: 检查是否启用了 Actions，以及 cron 表达式是否正确（注意是 UTC 时间）。

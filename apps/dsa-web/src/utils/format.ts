@@ -154,3 +154,26 @@ export const formatReportType = (value?: string, language?: UiLanguage): string 
   const labels = REPORT_TYPE_LABELS[resolveActiveUiLanguage(language)];
   return Object.hasOwn(labels, value) ? labels[value] : value;
 };
+
+/** 收益/收益率沿用 A 股习惯：红涨绿跌，0 保持中性。 */
+export function getPnlToneClass(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || value === 0) {
+    return '';
+  }
+  return value > 0 ? 'text-price-up' : 'text-price-down';
+}
+
+/** Preserve quoted ticks. Moving averages and other derived overlays use chart rounding. */
+export function formatQuotedPrice(value: number): string {
+  if (!Number.isFinite(value)) return '';
+  const fixed = value.toFixed(2);
+  return Number(fixed) === value ? fixed : String(value);
+}
+
+/** Keep the direction and magnitude of moves that would round to ±0.00%. */
+export function formatPriceChange(value?: number | null): string {
+  if (value == null || !Number.isFinite(value)) return '--';
+  const magnitude = Math.abs(value);
+  const percent = magnitude > 0 && magnitude < 0.01 ? value.toPrecision(2) : value.toFixed(2);
+  return `${value > 0 ? '+' : ''}${percent}%`;
+}

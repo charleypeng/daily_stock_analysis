@@ -132,6 +132,19 @@ describe('BacktestPage', () => {
     expect(screen.getByText('平均模拟收益')).toBeInTheDocument();
   });
 
+  it('deduplicates the action and advice without dropping a distinct forecast', async () => {
+    mockGetResults.mockResolvedValueOnce({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [{ ...baseResultItem, operationAdvice: ' 观望 ' }],
+    });
+    render(<BacktestPage />);
+    const row = within((await screen.findByText('600519')).closest('tr') as HTMLElement);
+    expect(row.getAllByText('观望')).toHaveLength(1);
+    expect(row.getByText('震荡偏多')).toBeInTheDocument();
+  });
+
   it('falls back to the taxonomy label when backtest actionLabel is missing', async () => {
     mockGetResults.mockResolvedValueOnce({
       total: 1,

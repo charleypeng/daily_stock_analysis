@@ -17,6 +17,18 @@ describe('agentApi', () => {
     get.mockReset();
   });
 
+  it('loads the server catalog only for the runtime picker', async () => {
+    get.mockResolvedValueOnce({ data: {
+      backend: 'litellm', mode: 'full', cli_concurrency: 2, debate_enabled: true,
+      options: [{ backend: 'dsh_cli', available: false, error_code: 'command_not_found' }],
+    } });
+    expect(await agentApi.getStatus(true)).toEqual({
+      backend: 'litellm', mode: 'full', cliConcurrency: 2, debateEnabled: true,
+      options: [{ backend: 'dsh_cli', available: false, errorCode: 'command_not_found' }],
+    });
+    expect(get).toHaveBeenCalledWith('/api/v1/agent/status?include_options=true');
+  });
+
   it('uses the shared camelCase Agent backend status contract', async () => {
     get.mockResolvedValueOnce({
       data: {

@@ -196,13 +196,13 @@ export const ShareImageButton: React.FC<ShareImageButtonProps> = ({
           type="button"
           onClick={() => void handleShare()}
           disabled={state === 'loading'}
-          className={`home-surface-button flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3 text-sm font-medium text-secondary-text hover:text-foreground disabled:opacity-50 ${className}`}
+          className={`home-surface-button flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-secondary-text hover:text-foreground disabled:opacity-50 ${className}`}
           aria-label={tooltipText}
         >
-          {state === 'loading' ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : null}
-          {state === 'success' ? <Check className="h-5 w-5 text-success" aria-hidden="true" /> : null}
-          {state === 'error' ? <TriangleAlert className="h-5 w-5 text-danger" aria-hidden="true" /> : null}
-          {state === 'idle' || state === 'ready' ? <Share2 className="h-5 w-5" aria-hidden="true" /> : null}
+          {state === 'loading' ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+          {state === 'success' ? <Check className="size-4 text-success" aria-hidden="true" /> : null}
+          {state === 'error' ? <TriangleAlert className="size-4 text-danger" aria-hidden="true" /> : null}
+          {state === 'idle' || state === 'ready' ? <Share2 className="size-4" aria-hidden="true" /> : null}
           <span>{tooltipText}</span>
         </button>
       </span>

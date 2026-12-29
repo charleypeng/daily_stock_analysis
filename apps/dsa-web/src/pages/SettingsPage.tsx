@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ChevronDown, CircleAlert, CircleDashed, Clock, Play, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { CheckCircle2, ChevronDown, CircleAlert, CircleDashed, Clock, Play, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useBlocker, useLocation } from 'react-router-dom';
 import type { Location } from 'react-router-dom';
 import { useAuth, useDesktopUpdate, useSystemConfig } from '../hooks';
@@ -15,7 +15,8 @@ import {
 import { analysisApi } from '../api/analysis';
 import { screeningApi, notifyScreeningConfigChanged, notifySystemConfigChanged } from '../api/screening';
 import { systemConfigApi } from '../api/systemConfig';
-import { ApiErrorAlert, Button, ConfirmDialog, EmptyState, InlineAlert } from '../components/common';
+import { ApiErrorAlert, AppPage, Button, ConfirmDialog, EmptyState, InlineAlert, PageHeader } from '../components/common';
+import { SettingsFilters, type SettingsMode } from '../components/settings/SettingsFilters';
 import {
   AgentBackendStatusPanel,
   AuthSettingsCard,
@@ -94,6 +95,7 @@ const GENERATION_BACKEND_STATUS_KEYS = new Set([
 ]);
 const LLM_CHANNEL_STATUS_KEY_PATTERN = /^LLM_[A-Z0-9_]+_(PROTOCOL|API_SURFACE|BASE_URL|API_KEY|API_KEYS|MODELS|EXTRA_HEADERS|ENABLED)$/;
 const AGENT_BACKEND_STATUS_KEYS = new Set([
+  'OPENCODE_CLI_MODEL',
   'AGENT_BACKEND',
   'AGENT_GENERATION_BACKEND',
   'AGENT_LITELLM_MODEL',
@@ -259,6 +261,8 @@ const ESSENTIAL_SETTING_KEYS = new Set([
   'SCHEDULE_ENABLED',
   'SCHEDULE_TIME',
   'AGENT_MODE',
+  'AGENT_BACKEND',
+  'AGENT_ARCH',
 ]);
 
 function getConfigItem(items: SystemConfigItem[], key: string) {
@@ -823,7 +827,7 @@ const SettingsPage: React.FC = () => {
   const [llmChannelIsSaving, setLlmChannelIsSaving] = useState(false);
   const [llmChannelDraftItems, setLlmChannelDraftItems] = useState<SystemConfigUpdateItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [settingsMode, setSettingsMode] = useState<'all' | 'essential'>('essential');
+  const [settingsMode, setSettingsMode] = useState<SettingsMode>('essential');
   const envBackupImportRef = useRef<HTMLInputElement | null>(null);
   const setupStatusRequestIdRef = useRef(0);
   const lastAppliedCategorySearchRef = useRef<string | null>(null);
@@ -1102,7 +1106,10 @@ const SettingsPage: React.FC = () => {
   const visibleActiveItems = activeCategory === 'ai_model'
     ? activeItems.filter((item) => !isPromptCacheAdvancedSetting(item))
     : activeItems;
-  const essentialVisibleItems = visibleActiveItems.filter((item) => ESSENTIAL_SETTING_KEYS.has(item.key));
+  const essentialVisibleItems = visibleActiveItems.filter((item) =>
+    ESSENTIAL_SETTING_KEYS.has(item.key)
+    || (item.key === 'AGENT_ORCHESTRATOR_MODE' && rawActiveItemMap.get('AGENT_ARCH') === 'multi'),
+  );
   const effectiveVisibleItems = settingsMode === 'essential' && essentialVisibleItems.length > 0
     ? essentialVisibleItems
     : visibleActiveItems;
@@ -1510,99 +1517,52 @@ const SettingsPage: React.FC = () => {
   );
 
   return (
-    <div className="settings-page min-h-full px-4 pb-6 pt-4 md:px-6">
-      <div className="mb-4 rounded-lg border settings-border bg-card/90 px-4 py-4 shadow-soft-card backdrop-blur-sm">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div className="min-w-0">
-            <h1 className="text-xl font-semibold tracking-tight text-foreground">{t('settings.pageTitle')}</h1>
-            <p className="max-w-3xl text-xs leading-5 text-muted-text sm:text-sm sm:leading-6">
-              {t('settings.pageDescription')}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="settings-secondary"
-              size="sm"
-              className="px-2.5"
-              onClick={resetAllDrafts}
-              disabled={isLoading || hasPendingSave}
-            >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              {t('settings.reset')}
-            </Button>
-            <Button
-              type="button"
-              variant="settings-primary"
-              size="sm"
-              className="px-2.5"
-              onClick={() => void handleSaveConfig()}
-              disabled={!hasUnsavedEdits || hasPendingSave || isLoading}
-              isLoading={isSaving}
-              loadingText={t('settings.saving')}
-            >
-              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              {isSaving
-                ? t('settings.saving')
-                : effectiveDirtyCount
-                  ? t('settings.saveConfigWithCount', { count: effectiveDirtyCount })
-                  : t('settings.saveConfig')}
-            </Button>
-          </div>
-        </div>
-
-        {!isLoading ? (
-          <div className="mt-3 flex flex-col gap-2 border-t border-[var(--settings-border-soft)] pt-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative flex-1 max-w-md">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-text" aria-hidden="true" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder={t('settings.searchPlaceholder')}
-                aria-label={t('settings.searchPlaceholder')}
-                className="w-full rounded-md border border-[var(--settings-border)] bg-[var(--settings-surface)] py-1.5 pl-8 pr-8 text-xs text-foreground placeholder:text-muted-text focus:border-[hsl(var(--primary))] focus:outline-none [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label={t('settings.searchClear')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-text hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-            <div className="inline-flex items-center rounded-md border border-[var(--settings-border)] bg-[var(--settings-surface)] p-0.5">
-              <button
+    <AppPage className="settings-page">
+      <div className="mb-4">
+        <PageHeader
+          title={t('settings.pageTitle')}
+          description={t('settings.pageDescription')}
+          actions={(
+            <>
+              <Button
                 type="button"
-                aria-pressed={settingsMode === 'all'}
-                onClick={() => setSettingsMode('all')}
-                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                  settingsMode === 'all'
-                    ? 'bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]'
-                    : 'text-secondary-text hover:text-foreground'
-                }`}
+                variant="settings-secondary"
+                size="sm"
+                className="px-2.5"
+                onClick={resetAllDrafts}
+                disabled={isLoading || hasPendingSave}
               >
-                {t('settings.modeAll')}
-              </button>
-              <button
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                {t('settings.reset')}
+              </Button>
+              <Button
                 type="button"
-                aria-pressed={settingsMode === 'essential'}
-                onClick={() => setSettingsMode('essential')}
-                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                  settingsMode === 'essential'
-                    ? 'bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]'
-                    : 'text-secondary-text hover:text-foreground'
-                }`}
+                variant="settings-primary"
+                size="sm"
+                className="px-2.5"
+                onClick={() => void handleSaveConfig()}
+                disabled={!hasUnsavedEdits || hasPendingSave || isLoading}
+                isLoading={isSaving}
+                loadingText={t('settings.saving')}
               >
-                {t('settings.modeEssential')}
-              </button>
-            </div>
-          </div>
-        ) : null}
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                {isSaving
+                  ? t('settings.saving')
+                  : effectiveDirtyCount
+                    ? t('settings.saveConfigWithCount', { count: effectiveDirtyCount })
+                    : t('settings.saveConfig')}
+              </Button>
+            </>
+          )}
+        />
+        {!isLoading && (
+          <SettingsFilters
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            mode={settingsMode}
+            onModeChange={setSettingsMode}
+          />
+        )}
 
         {saveError ? (
           <ApiErrorAlert
@@ -1641,8 +1601,8 @@ const SettingsPage: React.FC = () => {
       {isLoading ? (
         <SettingsLoading />
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-          <aside className="lg:sticky lg:top-4 lg:self-start">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[252px_minmax(0,1fr)]">
+          <aside className="min-w-0 lg:sticky lg:top-[calc(var(--shell-header-height)+1rem)] lg:self-start">
             <SettingsCategoryNav
               categories={categories}
               itemsByCategory={itemsByCategory}
@@ -2091,7 +2051,7 @@ const SettingsPage: React.FC = () => {
           settingsBlocker.reset?.();
         }}
       />
-    </div>
+    </AppPage>
   );
 };
 

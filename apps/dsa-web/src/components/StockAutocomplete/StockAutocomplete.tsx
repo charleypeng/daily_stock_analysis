@@ -12,12 +12,13 @@ import { createPortal } from 'react-dom';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { useStockIndex } from '../../hooks/useStockIndex';
 import { useAutocomplete } from '../../hooks/useAutocomplete';
+import { Input } from '../ui/input';
 import { SuggestionsList } from './SuggestionsList';
 import { cn } from '../../utils/cn';
 import type { Market, StockSuggestion } from '../../types/stockIndex';
 
 const AUTOCOMPLETE_INPUT_CLASS =
-  'input-surface input-focus-glow h-11 w-full rounded-xl border bg-transparent px-4 text-sm transition-all focus:outline-none disabled:cursor-not-allowed disabled:opacity-60';
+  'input-surface input-focus-glow h-10';
 
 export interface StockAutocompleteProps {
   /** Input value */
@@ -54,7 +55,7 @@ function FallbackInput({
   const resolvedPlaceholder = placeholder ?? (language === 'en' ? 'Enter stock code or name' : '输入股票代码或名称');
 
   return (
-    <input
+    <Input
       type="text"
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -164,11 +165,11 @@ function StockAutocompleteInner({
     }
 
     const rect = inputRef.current.getBoundingClientRect();
-    setDropdownStyle({
-      top: rect.bottom,
-      left: rect.left,
-      width: `${rect.width}px`,
-    });
+    // Leave room for a symbol and company name when toolbar actions narrow the input.
+    const gutter = 12;
+    const width = Math.min(Math.max(rect.width, 280), window.innerWidth - gutter * 2);
+    const left = Math.max(gutter, Math.min(rect.left, window.innerWidth - gutter - width));
+    setDropdownStyle({ top: rect.bottom, left, width: `${width}px` });
   };
 
   const closeSuggestions = useCallback(() => {
@@ -296,7 +297,7 @@ function StockAutocompleteInner({
 
   return (
     <div className="relative stock-autocomplete">
-      <input
+      <Input
         ref={inputRef}
         type="text"
         value={value}
@@ -319,7 +320,6 @@ function StockAutocompleteInner({
         disabled={disabled}
         className={cn(
           AUTOCOMPLETE_INPUT_CLASS,
-          isDropdownOpen && "rounded-b-none",
           className
         )}
         aria-autocomplete="none"

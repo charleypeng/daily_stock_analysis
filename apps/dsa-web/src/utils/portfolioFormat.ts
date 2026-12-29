@@ -21,37 +21,56 @@ export function getTodayIso(): string {
   return toDateInputValue(new Date());
 }
 
+export type FlatPosition = PortfolioPositionItem & {
+  accountId: number;
+  accountName: string;
+};
+
+export const getPositionKey = (row: FlatPosition) => `${row.accountId}-${row.symbol}-${row.market}`;
+
+export function formatAmount(value: number, language?: UiLanguage, signed = false) {
+  const locale = resolveActiveUiLanguage(language) === 'en' ? 'en-US' : 'zh-CN';
+  return value.toLocaleString(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+    signDisplay: signed ? 'exceptZero' : 'auto',
+  });
+}
+
 export function formatMoney(
   value: number | undefined | null,
   currency = 'CNY',
   language?: UiLanguage,
 ): string {
-  if (value == null || Number.isNaN(value)) return '--';
-  const locale = resolveActiveUiLanguage(language) === 'en' ? 'en-US' : 'zh-CN';
-  return `${currency} ${Number(value).toLocaleString(locale, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  if (value == null || !Number.isFinite(value)) return '--';
+  return `${currency} ${formatAmount(value, language)}`;
 }
 
 export function formatPct(value: number | undefined | null): string {
-  if (value == null || Number.isNaN(value)) return '--';
+  if (value == null || !Number.isFinite(value)) return '--';
   return `${value.toFixed(2)}%`;
 }
 
-export function formatSignedPct(value: number | undefined | null): string {
-  if (value == null || Number.isNaN(value)) return '--';
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
-}
+export { formatPriceChange as formatSignedPct } from './format';
 
 export function hasPositionPrice(row: PortfolioPositionItem): boolean {
-  return row.priceAvailable !== false && row.priceSource !== 'missing';
+  return row.priceAvailable !== false && row.priceSource !== 'missing'
+    && Number.isFinite(row.lastPrice) && row.lastPrice > 0;
+}
+
+/** The snapshot can contain up to eight decimal places for fractional shares and sub-cent prices. */
+export function formatPositionNumber(value: number, field: 'quantity' | 'price'): string {
+  if (!Number.isFinite(value)) return '--';
+  if (field === 'price' && Math.abs(value) >= 0.01) return value.toFixed(4);
+  return value.toLocaleString('en-US', {
+    minimumFractionDigits: field === 'quantity' ? 2 : 4,
+    maximumFractionDigits: 8,
+    useGrouping: field === 'quantity',
+  });
 }
 
 export function formatPositionPrice(row: PortfolioPositionItem): string {
-  if (!hasPositionPrice(row)) return '--';
-  return row.lastPrice.toFixed(4);
+  return hasPositionPrice(row) ? formatPositionNumber(row.lastPrice, 'price') : '--';
 }
 
 export function formatPositionMoney(

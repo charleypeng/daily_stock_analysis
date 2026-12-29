@@ -1,12 +1,11 @@
 import type React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { History, X } from 'lucide-react';
+import { Info, X } from 'lucide-react';
 import { historyApi } from '../../api/history';
-import { Badge } from '../common';
+import { Badge, Tooltip } from '../common';
 import { DashboardStateBlock } from '../dashboard';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import type { DailyHistoryItem } from '../../types/analysis';
-import { getSentimentColor } from '../../types/analysis';
 import {
   buildDecisionActionLabelMap,
   getDecisionActionLabel,
@@ -112,10 +111,12 @@ const DailyHistoryPanel: React.FC<DailyHistoryPanelProps> = ({
   return (
     <div data-testid="daily-history-panel" className={`flex min-h-0 flex-col gap-2 ${className}`}>
       <div className="flex items-center justify-between gap-2">
-        <label className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-secondary-text">
-          <History className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+        <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-secondary-text">
           {t('historyDaily.dateLabel')}
-        </label>
+          <Tooltip content={t('historyDaily.tzHint')} focusable>
+            <Info className="size-3.5 shrink-0 text-muted-foreground" aria-label={t('historyDaily.tzHint')} />
+          </Tooltip>
+        </div>
         <div className="flex items-center gap-1">
           <input
             type="date"
@@ -126,7 +127,7 @@ const DailyHistoryPanel: React.FC<DailyHistoryPanelProps> = ({
               changeDate(event.target.value);
             }}
             aria-label={t('historyDaily.dateLabel')}
-            className="h-8 rounded-lg border border-subtle bg-base/40 px-2 text-xs text-foreground focus:border-primary/50 focus:outline-none"
+            className="h-8 min-w-0 w-[8.6rem] rounded-md border border-input bg-card px-1.5 text-xs text-foreground focus:border-primary/50 focus:outline-none"
           />
           {dateKey ? (
             <button
@@ -142,7 +143,6 @@ const DailyHistoryPanel: React.FC<DailyHistoryPanelProps> = ({
           ) : null}
         </div>
       </div>
-      <p className="text-[10px] leading-snug text-muted-text">{t('historyDaily.tzHint')}</p>
       {marketReviewEntry ? (
         <button
           type="button"
@@ -379,12 +379,12 @@ const DailyHistoryList: React.FC<{
     <div
       ref={listRef}
       data-testid="daily-history-list"
-      className={`min-h-0 space-y-1.5 overflow-y-auto ${className}`}
+      className={`min-h-0 space-y-1 overflow-y-auto overscroll-contain ${className}`}
       onScroll={(event) => {
         scrollMemory.current[dateKey] = event.currentTarget.scrollTop;
       }}
     >
-      <p className="text-[11px] text-muted-text" data-testid={truncated ? 'daily-history-truncated' : undefined}>
+      <p className="px-1 pb-1 text-xs tabular-nums text-muted-text" data-testid={truncated ? 'daily-history-truncated' : undefined}>
         {truncated
           ? t('historyDaily.truncatedHint', { total: knownTotal, shown: total })
           : t(dateKey ? 'common.itemsCount' : 'historyDaily.reportCount', { count: total })}
@@ -398,7 +398,6 @@ const DailyHistoryList: React.FC<{
           typeof item.sentimentScore === 'number' && Number.isFinite(item.sentimentScore)
             ? item.sentimentScore
             : null;
-        const color = score !== null ? getSentimentColor(score) : null;
         const operationLabel = getDecisionActionLabel(
           item.action,
           item.actionLabel,
@@ -430,7 +429,7 @@ const DailyHistoryList: React.FC<{
             disabled={snapshotStale}
             aria-pressed={isSelected}
             aria-label={t('history.itemAria', { name: stockName, code: item.code })}
-            className={`home-subpanel flex min-w-0 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 items-center px-3 py-2 text-left transition-colors ${
+            className={`home-subpanel history-row flex min-w-0 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 items-center px-2.5 py-2.5 text-left transition-colors ${
               // 选中态用非分层专用类：Tailwind 分层工具类会被 .home-subpanel 的
               // 同属性非分层规则覆盖（OR-COR-3a68c9f3）
               isSelected ? 'home-subpanel-selected' : ''
@@ -442,23 +441,16 @@ const DailyHistoryList: React.FC<{
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
                   {truncateStockName(stockName)}
                 </span>
-                <Badge
-                  variant="default"
-                  size="sm"
-                  className={`shrink-0 text-[10px] font-semibold leading-none shadow-none ${
-                    item.isLatest
-                      ? 'border-success/30 bg-success/10 text-success'
-                      : 'border-warning/30 bg-warning/10 text-warning'
-                  }`}
-                >
+                <span className={item.isLatest
+                  ? 'shrink-0 text-[10px] font-normal text-muted-foreground'
+                  : 'shrink-0 text-[10px] font-medium text-warning'}>
                   {item.isLatest ? t('historyDaily.isLatest') : t('historyDaily.superseded')}
-                </Badge>
-                {color ? (
+                </span>
+                {score !== null ? (
                   <Badge
-                    variant="default"
+                    variant={decisionTone}
                     size="sm"
-                    className="shrink-0 shadow-none text-[11px] font-semibold leading-none"
-                    style={{ color, borderColor: `${color}30`, backgroundColor: `${color}10` }}
+                    className="shrink-0 rounded-md border-0 px-1.5 py-1 text-[11px] font-semibold leading-none tabular-nums"
                   >
                     {operationLabel} {score}
                   </Badge>
@@ -473,7 +465,7 @@ const DailyHistoryList: React.FC<{
                   </Badge>
                 ) : null}
               </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-text">
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] tabular-nums text-muted-text">
                 <span className="font-mono">{item.code}</span>
                 {/*
                   次级信息（维护者 spec 1：分析时间、趋势放次级位置）：字段缺失自适应精简。

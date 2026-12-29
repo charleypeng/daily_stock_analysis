@@ -46,6 +46,36 @@ async function fixture(page: Page, requireLogin = false) {
   });
 }
 
+test('settings filters stay operable at narrow widths and the category list clears the sticky header', async ({ page }) => {
+  await fixture(page);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('/settings');
+  const search = page.getByRole('searchbox');
+  const modes = page.getByRole('group', { name: '显示范围' });
+  const all = modes.getByRole('button', { name: '全部设置' });
+  await all.click();
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await search.fill('FIXTURE_VALUE');
+  await expect(page.getByRole('textbox', { name: 'Fixture value' }).first()).toBeVisible();
+  await search.press('Tab');
+  await expect(page.getByRole('button', { name: '清空搜索' }).first()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  await page.setViewportSize({ width: 1280, height: 580 });
+  const categories = page.getByRole('navigation', { name: '配置分类' });
+  await expect(categories).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  const nav = await categories.boundingBox();
+  const header = await page.getByRole('banner').boundingBox();
+  expect(nav!.y).toBeGreaterThanOrEqual(header!.y + header!.height);
+  await categories.getByRole('button', { name: /系统设置/ }).click();
+  await expect(page.getByTestId('scheduler-enabled-checkbox')).toBeChecked();
+});
+
 test('back/forward and cancel/discard preserve drafts and exact destinations', async ({ page }, testInfo) => {
   await fixture(page);
   await page.goto('/alerts?filter=active#rules');

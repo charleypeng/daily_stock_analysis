@@ -296,16 +296,7 @@ beforeEach(() => {
 
 describe('ChatPage', () => {
 
-  it('stops an accepted cancellable run without starting another request', async () => {
-    mockStoreState.loading = true;
-    mockStoreState.canStopStream = true;
-    render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', { name: '停止分析' }));
-    expect(mockStopStream).toHaveBeenCalledTimes(1);
-    expect(mockStartStream).not.toHaveBeenCalled();
-  });
-
-  it('keeps the waiting state when the server did not advertise cancellation', async () => {
+  it('keeps the existing waiting state for LiteLLM without offering a false stop', async () => {
     mockStoreState.loading = true;
 
     render(
@@ -317,6 +308,16 @@ describe('ChatPage', () => {
     expect(await screen.findByRole('button', { name: '处理中...' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: '停止分析' })).not.toBeInTheDocument();
     expect(mockStopStream).not.toHaveBeenCalled();
+  });
+
+  it('can stop an active external run independently of the current default backend', async () => {
+    mockStoreState.loading = true;
+    mockStoreState.canStopStream = true;
+    render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
+
+    fireEvent.click(await screen.findByRole('button', { name: '停止分析' }));
+    expect(mockStopStream).toHaveBeenCalledTimes(1);
+    expect(mockStartStream).not.toHaveBeenCalled();
   });
 
   it('finishes the compatibility check when React Strict Mode remounts effects', async () => {
@@ -1941,7 +1942,7 @@ describe('ChatPage', () => {
     );
 
     const workspace = await screen.findByTestId('chat-workspace');
-    expect(workspace.className).toContain('lg:h-[calc(100vh-4.5rem)]');
+    expect(workspace).toHaveClass('h-[var(--workspace-height)]');
     expect(workspace.className).not.toContain('lg:h-[calc(100vh-2rem)]');
 
     const viewport = await screen.findByTestId('chat-message-scroll');

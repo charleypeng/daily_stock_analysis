@@ -9,6 +9,7 @@ import type {
 } from '../../types/systemConfig';
 import { ApiErrorAlert, Badge, Button } from '../common';
 import { SettingsAlert } from './SettingsAlert';
+import { agentLabel } from '../../types/agentRuntime';
 
 interface AgentBackendStatusPanelProps {
   items: SystemConfigUpdateItem[];
@@ -21,11 +22,11 @@ interface AgentBackendStatusPanelProps {
 function backendLabel(backendId: string, t: ReturnType<typeof useUiLanguage>['t']): string {
   return backendId === 'codex_app_server'
     ? t('settings.agentBackendRemovedLabel')
-    : t('settings.agentBackendDefaultLabel');
+    : agentLabel(backendId, t('settings.agentBackendDefaultLabel'));
 }
 
 function statusMessage(status: AgentBackendStatusResponse, t: ReturnType<typeof useUiLanguage>['t']): string {
-  if (status.available) return t('settings.agentBackendCanTryDescription');
+  if (status.available) return t(status.experimental ? 'settings.agentCliReady' : 'settings.agentBackendCanTryDescription');
   if (status.errorCode === 'backend_removed') return t('settings.agentBackendRemoved');
   if (status.errorCode === 'agent_mode_disabled') return t('settings.agentBackendModeDisabled');
   if (status.errorCode === 'capability_unsupported' && status.message === 'no_agent_primary') {

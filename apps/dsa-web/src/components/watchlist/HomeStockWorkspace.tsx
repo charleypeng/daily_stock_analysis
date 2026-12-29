@@ -1,3 +1,4 @@
+import { SegmentedControl } from '../common/SegmentedControl';
 import type React from 'react';
 import { useId, useMemo, useState } from 'react';
 import {
@@ -478,34 +479,23 @@ export const HomeStockWorkspace: React.FC<HomeStockWorkspaceProps> = ({
   };
 
   const renderTabs = (
-    <div className="grid grid-cols-3 gap-1 rounded-xl border border-subtle bg-base/40 p-1">
-      {tabs.map((tab) => {
-        const selected = activeTab === tab.key;
-        return (
-          <button
-            key={tab.key}
-            type="button"
-            aria-pressed={selected}
-            className={`h-8 rounded-lg px-2 text-xs font-medium transition-colors ${
-              selected ? 'bg-primary/15 text-primary shadow-inner' : 'text-secondary-text hover:bg-hover hover:text-foreground'
-            }`}
-            onClick={() => {
-              setWorkspaceNotice(null);
-              onTabChange(tab.key);
-            }}
-          >
-            {tab.label}
-          </button>
-        );
-      })}
-    </div>
+    <SegmentedControl
+      label={t('home.historyButton')}
+      className="flex w-full shrink-0"
+      options={tabs}
+      value={activeTab}
+      onChange={tab => {
+        setWorkspaceNotice(null);
+        onTabChange(tab);
+      }}
+    />
   );
 
   if (activeTab === 'history') {
     return (
       <div
         data-testid="home-stock-workspace"
-        className={`home-stock-scroll-shell flex min-h-0 flex-1 flex-col gap-2 ${className}`}
+        className={`glass-card home-stock-scroll-shell flex min-h-0 flex-1 flex-col gap-3 p-2.5 ${className}`}
       >
         {renderTabs}
         {/*

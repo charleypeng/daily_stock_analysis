@@ -8,8 +8,8 @@ interface AppPageProps {
 
 export const AppPage: React.FC<AppPageProps> = ({ children, className = '' }) => {
   return (
-    <main className={cn('mx-auto min-h-full w-full max-w-7xl px-4 pb-8 pt-4 md:px-6 lg:px-8', className)}>
+    <div className={cn('mx-auto min-h-full w-full max-w-[1500px] px-3 pb-8 pt-4 sm:px-5 xl:px-6', className)}>
       {children}
-    </main>
+    </div>
   );
 };

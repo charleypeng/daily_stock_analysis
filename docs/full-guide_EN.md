@@ -221,14 +221,14 @@ Default schedule: Every weekday at **18:00 (Beijing Time)** automatic execution.
 | Variable | Description | Default | Required |
 |--------|------|--------|:----:|
 | `GENERATION_BACKEND` | Generation backend for regular analysis. Supports `litellm` or explicit opt-in `codex_cli` / `claude_code_cli` / `opencode_cli` (experimental/limited) | `litellm` | No |
-| `OPENCODE_CLI_MODEL` | Optional model override passed to OpenCode `--model` when `GENERATION_BACKEND=opencode_cli`; leave empty to use the local OpenCode default model. Authentication and model availability are handled by the local OpenCode setup | Empty | No |
+| `OPENCODE_CLI_MODEL` | Optional `provider/model` for OpenCode reports and agents. Empty lets the CLI select | empty | No |
 | `GENERATION_FALLBACK_BACKEND` | Backend-level fallback. Unset defaults to `litellm`; an empty value disables fallback; self fallback resolves to no-op | `litellm` | No |
 | `GENERATION_BACKEND_TIMEOUT_SECONDS` | Per-call generation backend timeout in seconds, mainly for local CLI backends; range `1-3600` | `300` | No |
 | `GENERATION_BACKEND_MAX_OUTPUT_BYTES` | Total captured diagnostic stdout/stderr plus final-response size limit for one local CLI backend call; final responses duplicated to stdout by `--output-last-message` are not counted twice; range `1-33554432` | `1048576` | No |
 | `GENERATION_BACKEND_MAX_CONCURRENCY` | Global generation backend concurrency cap; range `1-16`, does not change LiteLLM Router or `MAX_WORKERS` behavior | `1` | No |
 | `LOCAL_CLI_BACKEND_MAX_CONCURRENCY` | Local CLI backend concurrency cap; range `1-4`, effective concurrency is the lower of this value and `GENERATION_BACKEND_MAX_CONCURRENCY` | `1` | No |
-| `AGENT_BACKEND` | Ask-stock Chat runtime: `auto` (recommended, keeps default LiteLLM) or `litellm` | `auto` | No |
-| `AGENT_GENERATION_BACKEND` | Agent Chat generation backend. Web settings only expose `auto|litellm`; hand-written local CLI backends return an unsupported tool-calling diagnostic | `auto` | No |
+| `AGENT_BACKEND` | Default for Chat and Agent analysis. `auto` / `litellm` / `codex_cli` / `dsh_cli` / `claude_code_cli` / `opencode_cli` | `auto` | No |
+| `AGENT_GENERATION_BACKEND` | Legacy native tool route. Keep `auto` or `litellm`. Select external programs via `AGENT_BACKEND` | `auto` | No |
 | `AGENT_SKILL_CONCURRENCY` | Specialist-mode strategy worker concurrency cap, range `1-4`. Up to four strategies are selected; the default runs three concurrently and queues the fourth under the shared pipeline budget | `3` | No |
 | `AGENT_DATA_TOOL_TIMEOUT_S` | Default timeout (seconds) for Agent `data`-category tools; also the category default for `market` tools (`get_market_indices` / `get_sector_rankings` and other network-backed data calls); `0` disables and falls back to the global budget. The effective timeout is resolved first-wins: explicit per-run `tool_call_timeout_seconds` > per-tool `timeout_seconds` > category default > no limit, with the remaining wall-clock budget as an unbreakable outer cap; `inf`/`nan`/negative degrade to "no limit". Timeout is a best-effort soft interrupt: Python threads cannot be force-stopped, so a handler may keep running after the timeout; the timed-out result is marked `retriable: false` and recorded in `non_retriable_tool_results` to block immediate retries, and the runner arms a cooperative-cancel signal (`is_tool_cancellation_requested()` and the existing `check_tool_execution()` checkpoints both honor it) to reduce side effects | `0` | No |
 | `AGENT_SEARCH_TOOL_TIMEOUT_S` | Default timeout (seconds) for Agent `search`-category tools; `0` disables and falls back to the global budget | `0` | No |
@@ -270,7 +270,39 @@ Default schedule: Every weekday at **18:00 (Beijing Time)** automatic execution.
 
 > Generation backend status note: the Web settings quick check only reads config, drafts, and executable visibility; it does not send a real model request. JSON smoke test is a separate explicit action that sends one real request with a server-owned fixed JSON prompt/schema. `health_status` and `last_error_code/message` describe only the current status computation or smoke result, not persisted historical health.
 
-> The Codex App Server Chat backend has been removed. `AGENT_BACKEND` supports only `auto` (recommended, keeps default LiteLLM) or `litellm`. Existing `codex_app_server` values can be loaded, displayed, and exported, but execution returns `backend_removed` before preparation or acceptance, without switching models, accounts, or providers. In **Settings → Agent → Ask-stock method**, explicitly choose a supported value and save. Unrelated settings can still be saved; explicitly saving or importing the retired value is rejected without partial writes. Status and draft previews inspect configuration only, without launching Codex or schema/version probes or calling models. Historical conversations, stock identity, Skills, single/multi Agent, and provider trace keep their existing contracts. Standalone `GENERATION_BACKEND=codex_cli` reports and other generation-only paths are unaffected and still require their original CLI dependencies.
+### External agents in Chat
+
+Select the server default under **Settings → Agent → Ask-stock method**. It applies to Chat, agent-based stock analysis and research jobs using the same adapter. Regular generation and market reviews use `GENERATION_BACKEND`. Select `auto` to restore the existing LiteLLM route. Explicit `AGENT_MODE=false` disables Chat for every choice.
+
+Choose the main agent and mode at the top of Chat. Single uses one agent. Quick runs technical analysis and decision. Standard adds intelligence in parallel. Full adds risk review. Experts also schedules strategy specialists. Use **Assign roles** to override the main agent for individual roles. Switching chats, starting a chat, refreshing the page or restoring defaults clears the temporary choices. Roles pinned to a server model must keep the configured route.
+
+| Selection | Server executable | Setup |
+| --- | --- | --- |
+| `codex_cli` | [Codex](https://developers.openai.com/codex/noninteractive/) | Run `codex login` as the service user. Persist its `~/.codex` |
+| `dsh_cli` | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.md) | Install a release with `dsh headless --patch` and the required Node runtime. Set `DEEPSEEK_API_KEY` in the service user's dedicated `~/.dsh/.env` with mode 600 |
+| `claude_code_cli` | [Claude Code](https://code.claude.com/docs/en/cli-reference) | Run `claude auth login`. Persist the service user's `~/.claude` |
+| `opencode_cli` | [OpenCode](https://opencode.ai/docs/cli/) | Install a release supporting `run --standalone --archived`. Use `opencode auth login` as needed. Persist `~/.local/share/opencode`. Set `OPENCODE_CLI_MODEL` to pin a model |
+
+The Linux service user must have each selected program on PATH. In Docker, mount binaries read-only and use dedicated account directories. Run commands such as `docker compose exec -u dsa server codex login` inside the container. Host credentials are not inherited. Keep credentials out of chats, request bodies and source control. Status checks verify configuration and executable visibility without signing in or calling a model. The retired `codex_app_server` value remains readable and exportable. Execution returns `backend_removed` and attempts to save or import that value are rejected.
+
+**Data and costs**  The selected provider receives the role's required conversation, analysis context, tool results and any authorized personal memory or positions. Technical and intelligence roles exclude personal memory. CLIs can request declared read-only tools from DSA. DSA checks stock scope and arguments, executes tools and enforces budgets and risk checks. No arbitrary commands or trades are exposed. A turn can incur multiple model charges. A failed external request never switches providers automatically. Failed supporting stages are marked as missing evidence. Critical failures stop the run.
+
+**Concurrency and freshness**  The lower of `GENERATION_BACKEND_MAX_CONCURRENCY` and `LOCAL_CLI_BACKEND_MAX_CONCURRENCY` applies. Both default to 1. Set both to 2 for two concurrent processes when resources and account quotas permit. CLI queue time counts towards each call's budget. Successful public reads with the same tool, scope and arguments are reused only in this run, for up to 10 seconds for quotes and 60 seconds for history. Stale, partial or failed results, news, personal memory, positions and writes are excluded. When an external agent is in use, select **Stop analysis** next to the input to cancel queued and running CLI tasks for that turn. The accepted question stays in the conversation without a failure reply. Requests already sent may still incur charges.
+
+**API**  `GET /api/v1/agent/status?include_options=true` lists options, mode and concurrency. The example body works with both `POST /api/v1/agent/chat` and `POST /api/v1/agent/chat/stream`. Omit the new fields to keep server defaults. The stream confirms the selection in `accepted` and identifies the backend on mixed stages. `done` includes `duration_ms` and `reused_reads`.
+
+```json
+{
+  "message": "Analyze AAPL",
+  "backend": "codex_cli",
+  "mode": "full",
+  "role_backends": {
+    "technical": "dsh_cli",
+    "intel": "opencode_cli",
+    "risk": "claude_code_cli"
+  }
+}
+```
 
 > *Note: Configure a usable `LLM_CHANNELS` / `LITELLM_CONFIG`, or a legacy provider key / `OLLAMA_API_BASE`. Modelflare uses Channels; existing legacy `ANSPIRE_API_KEYS` and `AIHUBMIX_KEY` setups are still auto-adapted without an `OPENAI_BASE_URL`.
 
@@ -604,53 +636,14 @@ For pinned deployments or easier rollback, replace `latest` with a concrete vers
 
 ### Docker Compose Configuration
 
-`docker-compose.yml` uses YAML anchors to reuse configuration:
-
-```yaml
-version: '3.8'
-
-x-common: &common
-  build:
-    context: ..
-    dockerfile: docker/Dockerfile
-  restart: unless-stopped
-  env_file:
-    - ../.env
-  environment:
-    - TZ=Asia/Shanghai
-  volumes:
-    - ../data:/app/data
-    - ../logs:/app/logs
-    - ../reports:/app/reports
-    - ../strategies:/app/strategies:ro
-  deploy:
-    resources:
-      limits:
-        memory: 1G
-      reservations:
-        memory: 512M
-
-services:
-  # Scheduled task mode
-  analyzer:
-    <<: *common
-    container_name: stock-analyzer
-
-  # FastAPI mode
-  server:
-    <<: *common
-    container_name: stock-server
-    command: ["python", "main.py", "--serve-only", "--host", "0.0.0.0", "--port", "${API_PORT:-8000}"]
-    ports:
-      - "${API_PORT:-8000}:${API_PORT:-8000}"
-```
+The [Compose file](../docker/docker-compose.yml) uses YAML anchors to share build settings, storage and resource limits between `server` and `analyzer`. Only `server` has an HTTP health check. The server and probe use the same port, chosen from `API_PORT`, then `WEBUI_PORT`, then `8000`. A `healthy` status confirms readiness of `/api/health` only. Verify access to the model and Magpie separately.
 
 ### `.env` and Volume Mapping
 
 For both `docker run` and Compose, keep startup environment injection separate from runtime file writes:
 
-- Environment injection: `--env-file .env` or Compose `env_file`
-  This passes key/value pairs from `.env` into the container process environment.
+- Use `--env-file .env` or Compose `env_file: [../.env]` to pass the host settings into the Python process at startup.
+- Admin login reads its switch from the configuration file inside the container. Before enabling personal memory, point `ENV_FILE` at `/app/data/runtime.env` on the persistent volume, set `ADMIN_AUTH_ENABLED=true` in that file, set the password on a private network and check that signed-out requests are denied.
 - Runtime config writes: do not bind-mount the host `.env` as a single file over the container's `.env` path. Docker treats the target as a mount point, so the `os.replace()` atomic update used during config saves can fail with `Device or resource busy`; fallback in-place writes can also fail on permissions.
 
 The default Compose and `docker run` examples only use `env_file` / `--env-file` for startup config injection and no longer mount the host `.env` file into the container. When the active `.env` file does not contain a key, the WebUI Settings page falls back to showing the same key from startup-injected process environment variables, so Docker users can see injected config without importing it first. The raw `.env` export still contains only the active config file content.
@@ -1709,6 +1702,15 @@ The WebUI and FastAPI API share the same service process. After startup, use the
 
 Smart Import accepts CSV and TXT watchlists saved as UTF-8 (with or without a byte-order mark), GBK, or UTF-16 (little- or big-endian with a byte-order mark).
 
+### Research desk and themes
+
+- **Appearance**. Open **Theme** at the bottom of the sidebar or in the top bar on smaller screens. Choose Light, Dark or System, then Cobalt, Jade, Amber or Violet. Accent colors apply to navigation and controls. Quotes and portfolio returns use red for gains, green for losses and a neutral color for zero.
+- **Layout**. Collapse the desktop sidebar to widen the workspace. Press `Ctrl+K` (`⌘K` on macOS) to jump between pages. The browser stores the mode (`theme`), accent (`dsa.palette`) and sidebar state (`dsa.sidebar`) locally, independently of server settings and report language.
+- **Saved reports**. The report price is the quote recorded when the report was generated. With a positive reference price and four unqualified numeric levels, the desk shows each level’s percentage difference from that price. Ranges, explicit currencies and conditional levels retain their text. Crowded markers hide the scale. Open **Levels Chart** to load daily price history.
+- **Portfolio**. The symbol shows its quote currency. Market value and profit or loss include their valuation currency. The symbol and account stay visible during horizontal scrolling. Risk bars use the original weights. Incomplete price or FX data leaves aggregate unrealized P/L as `--`.
+- **Backtest**. Hover over the sample compounding curve to inspect the date and cumulative simulated return. You can also focus it with `Tab` and use the left and right arrow keys to step through the samples. Press `Esc` to return to the latest sample.
+- **Usage**. The cost summary uses explicit USD charges. When prices are missing, the page shows the number of unpriced calls and withholds the total.
+
 ### FastAPI API Service
 
 FastAPI provides RESTful API service for configuration management and triggering analysis.
@@ -1935,7 +1937,7 @@ A: Modify the `STOCK_LIST` environment variable. English commas are recommended 
 
 Removing the last code through the watchlist API saves `STOCK_LIST=,`. Each API worker reads this as an explicitly empty list. A manually set `STOCK_LIST=` falls back to the current process environment.
 
-Watchlist actions and saves containing only `STOCK_LIST` refresh the stock list while preserving other runtime settings and container environment overrides. Partial configuration saves are not blocked by existing, unrelated LLM channel or model selection errors. Changes to models, channels, routing files, or related credentials still validate the full model dependencies, and so does any save that enables an Agent path: switching `AGENT_BACKEND` / `AGENT_GENERATION_BACKEND` to LiteLLM (including `auto`), setting `AGENT_MODE=true`, or configuring `AGENT_SKILLS` to anything other than `all` when the runtime would actually auto-enable Agent (`AGENT_MODE` is not explicitly `false` and a usable Agent-safe LiteLLM tool route exists). The last two drive the regular analysis Agent branch, which builds its own `LLMToolAdapter` and is not governed by `AGENT_BACKEND`. When `AGENT_MODE=false` is explicitly set or no Agent-safe tool route is usable, configuring `AGENT_SKILLS` only customizes the standard-generation prompt without enabling Agent, so it stays unaffected by unused Agent model errors just like saves that only disable `AGENT_MODE`, set `AGENT_SKILLS` to `all` or empty, or change unrelated keys (explicit edits to `AGENT_LITELLM_MODEL` are still validated). An existing retired `codex_app_server` value may remain without blocking unrelated saves; explicitly saving or importing that value is still rejected. Existing model errors require a separate correction; a successful watchlist save does not establish that the model configuration is valid.
+Watchlist-only updates refresh `STOCK_LIST` while preserving the rest of the running configuration. Changes to model routes, channels or credentials still validate dependencies. Switching to LiteLLM, activating Agent mode or enabling Agent skills on the native route validates the applicable model graph. External agents use their own CLI accounts. Unrelated saves may retain a retired backend value. Saving a watchlist does not validate model access.
 
 ### Q: GitHub Actions not executing?
 A: Check if Actions is enabled, and if cron expression is correct (note it's UTC time).

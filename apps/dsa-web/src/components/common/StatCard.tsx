@@ -1,3 +1,4 @@
+import { Card } from '../ui/card';
 import type React from 'react';
 import { cn } from '../../utils/cn';
 
@@ -10,18 +11,18 @@ interface StatCardProps {
   hint?: React.ReactNode;
   /** Optional trailing icon. */
   icon?: React.ReactNode;
-  /** Tone variant that affects the border color. */
+  valueClassName?: string;
   tone?: 'default' | 'primary' | 'success' | 'warning' | 'danger';
   /** Optional extra className. */
   className?: string;
 }
 
 const toneStyles = {
-  default: 'border-subtle',
-  primary: 'border-cyan/18',
-  success: 'border-success/18',
-  warning: 'border-warning/18',
-  danger: 'border-danger/18',
+  default: 'text-muted-foreground',
+  primary: 'text-primary',
+  success: 'text-success',
+  warning: 'text-warning',
+  danger: 'text-danger',
 };
 
 export const StatCard: React.FC<StatCardProps> = ({
@@ -30,18 +31,22 @@ export const StatCard: React.FC<StatCardProps> = ({
   hint,
   icon,
   tone = 'default',
+  valueClassName,
   className = '',
 }) => {
   return (
-    <div className={cn('rounded-2xl border bg-card/75 p-4 shadow-soft-card', toneStyles[tone], className)}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs uppercase tracking-[0.22em] text-secondary-text">{label}</p>
-          <div className="mt-2 text-2xl font-semibold text-foreground">{value}</div>
-          {hint ? <div className="mt-2 text-sm text-secondary-text">{hint}</div> : null}
-        </div>
-        {icon ? <div className="text-cyan">{icon}</div> : null}
+    <Card className={cn('flex flex-col justify-between gap-1.5 px-3.5 py-3 sm:px-4 sm:py-4', className)}>
+      <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+        <span>{label}</span>
+        {icon && <span className={cn('shrink-0', toneStyles[tone])}>{icon}</span>}
       </div>
-    </div>
+      <div className={cn(
+        'text-[clamp(1.1rem,1.6vw,1.6rem)] font-semibold leading-tight tracking-tight tabular-nums [overflow-wrap:anywhere]',
+        valueClassName,
+      )}>
+        {value}
+      </div>
+      {hint && <div className="text-xs leading-5 text-muted-foreground">{hint}</div>}
+    </Card>
   );
 };

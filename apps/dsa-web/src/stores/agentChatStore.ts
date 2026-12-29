@@ -11,6 +11,8 @@ import {
 } from '../api/error';
 import { resolveActiveUiLanguage } from '../utils/format';
 import { generateUUID } from '../utils/uuid';
+import { isAgentBackend, usesExternalAgent, type AgentBackend, type AgentMode } from '../types/agentRuntime';
+import { agentFailureHint } from '../locales/agentRuntime';
 import { isUsageTraceId } from '../utils/usageTrace';
 
 const STORAGE_KEY_SESSION = 'dsa_chat_session_id';
@@ -25,6 +27,9 @@ export interface ProgressStep {
   status?: string;
   success?: boolean;
   duration?: number;
+  cached?: boolean;
+  duration_ms?: number;
+  reused_reads?: number;
   elapsed?: number;
   timeout?: number;
   remaining?: number;
@@ -50,6 +55,8 @@ export interface Message {
   thinkingSteps?: ProgressStep[];
   traceId?: string;
   backend?: string;
+  durationMs?: number;
+  reusedReads?: number;
 }
 
 export interface StreamMeta {
@@ -62,7 +69,8 @@ export interface StreamAcceptedEvent extends ChatStateFields {
   type: 'accepted';
   can_stop?: boolean;
   trace_id?: string;
-  backend: 'litellm';
+  backend: AgentBackend;
+  mode?: AgentMode;
   request_id: string;
   session_id: string;
   session_state?: { selected_skill_ids: string[] | null };
@@ -117,13 +125,14 @@ function getStreamFailureError(
     event.content,
   );
   return createLocalizedParsedApiError((language) => {
+    const hint = agentFailureHint(event.error_code, language);
     const parsed = getParsedApiError(
       meaningful !== undefined
         ? meaningful
         : (language === 'en' ? fallbackMessage.en : fallbackMessage.zh),
       language,
     );
-    return event.error_code ? { ...parsed, code: event.error_code } : parsed;
+    return event.error_code ? { ...parsed, code: event.error_code, message: hint || parsed.message } : parsed;
   });
 }
 
@@ -379,7 +388,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
 
     set({
       loading: true,
-      canStopStream: false,
+      canStopStream: usesExternalAgent(payload.backend, payload.role_backends),
       progressSteps: [],
       chatError: null,
     });
@@ -396,6 +405,8 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
       let buf = '';
       let finalContent: string | null = null;
       let finalBackend: string | undefined;
+      let durationMs: number | undefined;
+      let reusedReads: number | undefined;
       let receivedDoneEvent = false;
       let acceptedEvent: StreamAcceptedEvent | null = null;
       const currentProgressSteps: ProgressStep[] = [];
@@ -423,7 +434,8 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
             throw protocolError('Agent stream emitted accepted more than once.');
           }
           if (
-            event.backend !== 'litellm'
+            !isAgentBackend(event.backend)
+            || (payload.backend && payload.backend !== event.backend)
             || event.request_id !== requestId
             || event.session_id !== streamSessionId
           ) {
@@ -441,7 +453,8 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
           traceId = isUsageTraceId(acceptedEvent.trace_id) ? acceptedEvent.trace_id : undefined;
           set((s) => ({
             ...statePatch,
-            canStopStream: acceptedEvent!.can_stop === true,
+            canStopStream: acceptedEvent!.can_stop === true
+              || (acceptedEvent!.can_stop === undefined && usesExternalAgent(event.backend, payload.role_backends)),
             messages: [...s.messages, { ...userMessage, backend: acceptedEvent!.backend }],
             sessions: s.sessions.some((x) => x.session_id === streamSessionId)
               ? s.sessions
@@ -487,11 +500,18 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
               },
             );
           }
+          durationMs = event.duration_ms;
+          reusedReads = event.reused_reads;
+          const decision = currentProgressSteps.find((step) => step.type === 'stage_done' && step.stage === 'decision');
+          if (isAgentBackend(decision?.backend)) finalBackend = decision.backend;
           finalContent = doneEvent.content ?? '';
           if (doneEvent.total_steps === 0) traceId = undefined;
           return;
         }
 
+        if (event.stage && !event.backend && acceptedEvent.mode && acceptedEvent.mode !== 'single') {
+          event.backend = acceptedEvent.backend;
+        }
         currentProgressSteps.push(event);
         set((s) => ({ progressSteps: [...s.progressSteps, event] }));
       };
@@ -559,6 +579,8 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
               skillName,
               thinkingSteps: [...currentProgressSteps],
               backend: finalBackend,
+              durationMs,
+              reusedReads,
               ...(traceId ? { traceId } : {}),
             },
           ],

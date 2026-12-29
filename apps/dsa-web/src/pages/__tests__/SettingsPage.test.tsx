@@ -1181,6 +1181,31 @@ describe('SettingsPage', () => {
     expect(settingsPanelErrorBoundary).toHaveBeenCalledWith('Agent 设置');
   });
 
+  it.each(['single', 'multi'])('shows the relevant %s Agent defaults in essential mode', (arch) => {
+    const configState = buildSystemConfigState();
+    useSystemConfigMock.mockReturnValue(buildSystemConfigState({
+      activeCategory: 'agent',
+      itemsByCategory: {
+        ...configState.itemsByCategory,
+        agent: [
+          buildAgentItem('AGENT_MODE', 'true', 1),
+          buildAgentItem('AGENT_BACKEND', 'auto', 2, 'select'),
+          buildAgentItem('AGENT_ARCH', arch, 3, 'select'),
+          buildAgentItem('AGENT_MAX_STEPS', '10', 4, 'number'),
+          buildAgentItem('AGENT_ORCHESTRATOR_MODE', 'standard', 5, 'select'),
+        ],
+      },
+    }));
+
+    renderSettingsPage();
+
+    expect(screen.getByTestId('settings-field-AGENT_MODE')).toBeInTheDocument();
+    expect(screen.getByTestId('settings-field-AGENT_BACKEND')).toBeInTheDocument();
+    expect(screen.getByTestId('settings-field-AGENT_ARCH')).toBeInTheDocument();
+    expect(Boolean(screen.queryByTestId('settings-field-AGENT_ORCHESTRATOR_MODE'))).toBe(arch === 'multi');
+    expect(screen.queryByTestId('settings-field-AGENT_MAX_STEPS')).not.toBeInTheDocument();
+  });
+
   it('keeps retired settings visible for correction without an architecture workaround', () => {
     const configState = buildSystemConfigState();
     useSystemConfigMock.mockReturnValue(buildSystemConfigState({
@@ -1208,6 +1233,7 @@ describe('SettingsPage', () => {
 
     expect(screen.getByTestId('settings-field-AGENT_BACKEND')).toBeInTheDocument();
     expect(screen.queryByTestId('settings-field-AGENT_GENERATION_BACKEND')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '全部设置' }));
     expect(screen.getByTestId('settings-field-AGENT_MAX_STEPS')).toHaveAttribute('data-disabled', 'false');
     expect(screen.getByTestId('settings-field-AGENT_ARCH')).toHaveAttribute(
       'data-issues',

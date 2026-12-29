@@ -28,6 +28,7 @@ import {
   parseStrategyPriceLevel,
   type PriceChartDatum,
 } from '../../utils/priceChart';
+import { formatQuotedPrice } from '../../utils/format';
 import { getQuantChartText, type QuantChartText } from '../../utils/quantChartText';
 import { getReportText } from '../../utils/reportLanguage';
 
@@ -55,6 +56,8 @@ const DEFAULT_RIGHT_MARGIN = 16;
 const LABEL_GAP = 16;
 const LABEL_EDGE = 8;
 const LABEL_LEADER_WIDTH = 16;
+// Keep enough horizontal room for the series itself once both gutters are reserved.
+const MIN_LABELED_PLOT_WIDTH = 144;
 
 function PriceReferenceLines({ lines }: { lines: MergedReferenceLine[] }) {
   const scale = useYAxisScale();
@@ -225,19 +228,19 @@ const LevelsTooltip: React.FC<{
             <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
             {closeLabel}:
           </span>
-          <span className="font-mono font-semibold text-foreground">{formatChartDisplayPrice(d.close)}</span>
+          <span className="font-mono font-semibold text-foreground">{formatQuotedPrice(d.close)}</span>
         </div>
         {d.open != null && Number.isFinite(d.open) ? (
           <div className="flex items-center justify-between gap-4">
             <span className="text-muted-text">{qText.open}:</span>
-            <span className="font-mono text-secondary-text">{formatChartDisplayPrice(d.open)}</span>
+            <span className="font-mono text-secondary-text">{formatQuotedPrice(d.open)}</span>
           </div>
         ) : null}
         {hasRange ? (
           <div className="flex items-center justify-between gap-4">
             <span className="text-muted-text">{highLowLabel}:</span>
             <span className="font-mono text-secondary-text">
-              {formatChartDisplayPrice(d.high)} / {formatChartDisplayPrice(d.low)}
+              {formatQuotedPrice(d.high)} / {formatQuotedPrice(d.low)}
             </span>
           </div>
         ) : null}
@@ -580,7 +583,7 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
   const overviewAxisWidth = isFocused
     ? Math.max(54, ...overviewDomain.map(value => overviewAxisFormatter(value).length * 7 + 12))
     : 54;
-  const showLevelLabels = referenceLines.length > 0 && chartWidth - labelGutter - overviewAxisWidth >= 90;
+  const showLevelLabels = referenceLines.length > 0 && chartWidth - labelGutter - overviewAxisWidth >= MIN_LABELED_PLOT_WIDTH;
   const rightMargin = showLevelLabels ? labelGutter : DEFAULT_RIGHT_MARGIN;
   // Mark every session with an off-axis close or intraday extreme. The marker
   // denotes direction, not a clamped price; the key gives original values.
@@ -676,7 +679,7 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
     + LABEL_LEADER_WIDTH + LABEL_EDGE;
   const detailAxisFormatter = (value: number) => formatChartDetailAxisPrice(value, detailDomain);
   const detailAxisWidth = Math.max(54, ...detailDomain.map((value) => detailAxisFormatter(value).length * 7 + 12));
-  const showDetailLabels = detailChartWidth - detailLabelGutter - detailAxisWidth >= 90;
+  const showDetailLabels = detailChartWidth - detailLabelGutter - detailAxisWidth >= MIN_LABELED_PLOT_WIDTH;
   // A compact numbered leader identifies the exact line even without color.
   // Keep all labels (including merged close/strategy identities) in a wrapping key.
   const numberedDetailLines = [...detailLines].sort((a, b) => b.y - a.y)
@@ -754,7 +757,7 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
         <div className="flex flex-wrap items-center gap-1.5 text-secondary-text">
           <span className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background/50 px-2 py-0.5">
             <span>{text.latestClose}:</span>
-            <strong className="font-mono text-foreground">{formatChartDisplayPrice(latest.close)}</strong>
+            <strong className="font-mono text-foreground">{formatQuotedPrice(latest.close)}</strong>
           </span>
           {idealBuy != null ? (
             <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-sky-400">

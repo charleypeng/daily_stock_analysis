@@ -1,3 +1,4 @@
+import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '../components/ui/table';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BellRing } from 'lucide-react';
@@ -614,32 +615,30 @@ const AlertsPage: React.FC = () => {
           />
         ) : null}
         {!notificationsLoading && notifications.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left text-sm">
-              <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
-                <tr>
-                  <th className="px-3 py-2 font-medium">渠道</th>
-                  <th className="px-3 py-2 font-medium">状态</th>
-                  <th className="px-3 py-2 font-medium">错误码</th>
-                  <th className="px-3 py-2 font-medium">耗时</th>
-                  <th className="px-3 py-2 font-medium">时间</th>
-                  <th className="px-3 py-2 font-medium">诊断</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/40">
-                {notifications.map((notification) => (
-                  <tr key={notification.id}>
-                    <td className="px-3 py-3">{formatNotificationChannel(notification.channel)}</td>
-                    <td className="px-3 py-3">{formatNotificationStatus(notification)}</td>
-                    <td className="px-3 py-3">{notification.errorCode ?? '--'}</td>
-                    <td className="px-3 py-3">{notification.latencyMs == null ? '--' : `${notification.latencyMs}ms`}</td>
-                    <td className="px-3 py-3">{formatDateTime(notification.createdAt)}</td>
-                    <td className="px-3 py-3">{notification.diagnostics ?? '--'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Table aria-label="通知尝试记录" className="w-full min-w-[680px] text-left">
+            <TableHeader>
+              <TableRow>
+                <TableHead>渠道</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead>错误码</TableHead>
+                <TableHead className="text-right">耗时</TableHead>
+                <TableHead>时间</TableHead>
+                <TableHead>诊断</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {notifications.map((notification) => (
+                <TableRow key={notification.id}>
+                  <TableCell className="px-3 py-3">{formatNotificationChannel(notification.channel)}</TableCell>
+                  <TableCell className="px-3 py-3">{formatNotificationStatus(notification)}</TableCell>
+                  <TableCell className="px-3 py-3">{notification.errorCode ?? '--'}</TableCell>
+                  <TableCell className="text-right">{notification.latencyMs == null ? '--' : `${notification.latencyMs}ms`}</TableCell>
+                  <TableCell className="px-3 py-3">{formatDateTime(notification.createdAt)}</TableCell>
+                  <TableCell className="max-w-80 whitespace-normal [overflow-wrap:anywhere]">{notification.diagnostics ?? '--'}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         ) : null}
       </Card>
     </AppPage>

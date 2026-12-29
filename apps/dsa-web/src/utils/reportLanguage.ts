@@ -10,6 +10,8 @@ export const normalizeReportLanguage = (value?: string | null): ReportLanguage =
 const REPORT_TEXT = {
   zh: {
     keyInsights: '核心洞察',
+    reportPrice: '报告价',
+    vsReportPrice: '较报告价',
     noAnalysisSummary: '暂无分析结论',
     actionAdvice: '操作建议',
     noAdvice: '暂无建议',
@@ -122,6 +124,8 @@ const REPORT_TEXT = {
   },
   en: {
     keyInsights: 'KEY INSIGHTS',
+    reportPrice: 'Report price',
+    vsReportPrice: 'vs. report price',
     noAnalysisSummary: 'No analysis summary yet',
     actionAdvice: 'Action Advice',
     noAdvice: 'No advice yet',
@@ -234,6 +238,8 @@ const REPORT_TEXT = {
   },
   ko: {
     keyInsights: '핵심 인사이트',
+    reportPrice: '보고서 기준가',
+    vsReportPrice: '보고서 기준가 대비',
     noAnalysisSummary: '분석 결론 없음',
     actionAdvice: '대응 전략',
     noAdvice: '제안 없음',

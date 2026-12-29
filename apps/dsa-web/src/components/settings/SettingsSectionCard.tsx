@@ -1,4 +1,5 @@
 import type React from 'react';
+import { Card, CardDescription, CardTitle } from '../ui/card';
 import { cn } from '../../utils/cn';
 
 interface SettingsSectionCardProps {
@@ -17,15 +18,15 @@ export const SettingsSectionCard: React.FC<SettingsSectionCardProps> = ({
   className = '',
 }) => {
   return (
-    <section className={cn('rounded-lg border settings-border bg-card/90 p-4 shadow-soft-card backdrop-blur-sm md:p-5', className)}>
+    <Card as="section" className={cn('p-4 md:p-5', className)}>
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1">
-          <h2 className="text-base font-semibold tracking-tight text-foreground">{title}</h2>
-          {description ? <p className="text-sm leading-6 text-muted-text">{description}</p> : null}
+          <CardTitle className="text-base leading-6 tracking-tight">{title}</CardTitle>
+          {description ? <CardDescription className="leading-6">{description}</CardDescription> : null}
         </div>
-        {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
       <div className="space-y-4">{children}</div>
-    </section>
+    </Card>
   );
 };

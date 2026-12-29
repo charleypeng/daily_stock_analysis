@@ -1,153 +1,83 @@
-import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
-import { Check, Monitor, Moon, Sun } from 'lucide-react';
+import { useContext, useId } from 'react';
+import { Monitor, Moon, Sun } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
-import type { UiTextKey } from '../../i18n/uiText';
 import { cn } from '../../utils/cn';
+import { Button } from '../ui/button';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup,
+  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '../ui/dropdown-menu';
+import { PaletteContext, palettes } from './palette';
 
-type ThemeOption = 'light' | 'dark' | 'system';
-type ThemeToggleVariant = 'default' | 'nav' | 'rail';
-
-const THEME_OPTIONS: Array<{
-  value: ThemeOption;
-  labelKey: UiTextKey;
-  icon: typeof Sun;
-}> = [
-  { value: 'light', labelKey: 'theme.light', icon: Sun },
-  { value: 'dark', labelKey: 'theme.dark', icon: Moon },
-  { value: 'system', labelKey: 'theme.system', icon: Monitor },
-];
-
-function resolveThemeLabel(theme: string | undefined, t: (key: UiTextKey) => string) {
-  switch (theme) {
-    case 'light':
-      return t('theme.light');
-    case 'dark':
-      return t('theme.dark');
-    default:
-      return t('theme.system');
-  }
-}
+const modes = { light: Sun, dark: Moon, system: Monitor } as const;
+const swatches = { cobalt: 'bg-blue-500', jade: 'bg-teal-500', amber: 'bg-amber-500', violet: 'bg-violet-500' };
 
 interface ThemeToggleProps {
-  variant?: ThemeToggleVariant;
+  variant?: 'default' | 'nav' | 'rail';
   collapsed?: boolean;
-  wrapperClassName?: string;
   triggerClassName?: string;
-  triggerActiveClassName?: string;
-  iconClassName?: string;
-  labelClassName?: string;
 }
 
-export const ThemeToggle: React.FC<ThemeToggleProps> = ({
-  variant = 'default',
-  collapsed = false,
-  wrapperClassName,
-  triggerClassName,
-  triggerActiveClassName,
-  iconClassName,
-  labelClassName,
-}) => {
-  const { theme, resolvedTheme, setTheme } = useTheme();
+export function ThemeToggle({ variant = 'default', collapsed, triggerClassName }: ThemeToggleProps) {
+  const modeLabelId = useId();
+  const { theme, setTheme } = useTheme();
+  const { palette, setPalette } = useContext(PaletteContext);
   const { t } = useUiLanguage();
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
-
-    const handlePointerDown = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-    };
-  }, [open]);
-
-  const activeTheme = (theme as ThemeOption | undefined) ?? 'system';
-  const visualTheme = resolvedTheme ?? 'dark';
-  const TriggerIcon = visualTheme === 'light' ? Sun : Moon;
-  const isNavVariant = variant === 'nav';
-  const isRailVariant = variant === 'rail';
+  const mode = theme === 'light' || theme === 'system' ? theme : 'dark';
+  const Icon = modes[mode];
+  const inSidebar = variant !== 'default';
 
   return (
-    <div className={cn('relative', isRailVariant ? 'w-full' : '', wrapperClassName)} ref={containerRef}>
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        data-state={open ? 'open' : 'closed'}
-        className={cn(
-          triggerClassName
-            ? triggerClassName
-            : isRailVariant
-              ? 'flex h-[var(--nav-item-height)] w-full items-center justify-center gap-2.5 rounded-2xl border border-transparent px-2 text-sm leading-none text-secondary-text transition-all hover:bg-[var(--nav-hover-bg)] hover:text-foreground data-[state=open]:border-[var(--nav-active-border)] data-[state=open]:bg-[var(--nav-active-bg)] data-[state=open]:text-[hsl(var(--primary))]'
-              : isNavVariant
-                ? 'group relative flex h-12 w-full select-none items-center gap-3 rounded-[1.35rem] border border-transparent px-4 text-sm text-secondary-text transition-all duration-300 hover:bg-hover hover:text-foreground data-[state=open]:border-subtle data-[state=open]:bg-subtle data-[state=open]:text-foreground'
-                : 'inline-flex h-10 items-center gap-2 rounded-xl border border-border/70 bg-card/80 px-3 text-sm text-secondary-text shadow-soft-card transition-colors hover:bg-hover hover:text-foreground',
-          triggerClassName && open ? triggerActiveClassName : '',
-          isNavVariant && collapsed ? 'justify-center px-2' : ''
-        )}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={t('theme.toggle')}
-      >
-        <TriggerIcon className={iconClassName ?? cn('shrink-0', isRailVariant ? 'h-[18px] w-[18px]' : isNavVariant ? 'h-5 w-5' : 'h-4 w-4')} />
-        {isRailVariant ? (
-          <span className={labelClassName}>{t('theme.theme')}</span>
-        ) : isNavVariant ? (
-          collapsed ? null : <span className="truncate text-[1.02rem] font-medium">{t('theme.theme')}</span>
-        ) : (
-          <span className="hidden sm:inline">{resolveThemeLabel(activeTheme, t)}</span>
-        )}
-      </button>
-
-      {open ? (
-        <div
-          role="menu"
-          aria-label={t('theme.menu')}
-          className={cn(
-            'z-[100] min-w-[8rem] overflow-hidden rounded-2xl border border-border/70 bg-elevated p-1.5 shadow-[0_24px_48px_rgba(3,8,20,0.32)] backdrop-blur-xl',
-            isNavVariant || isRailVariant
-              ? 'absolute bottom-full left-0 mb-2 w-max min-w-[9rem]'
-              : 'absolute right-0 mt-2'
-          )}
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          aria-label={t('theme.toggle')}
+          variant="ghost"
+          size={inSidebar && !collapsed ? 'sm' : 'icon'}
+          className={cn('data-[state=open]:bg-muted', triggerClassName)}
         >
-          {THEME_OPTIONS.map(({ value, labelKey, icon: Icon }) => {
-            const isActive = activeTheme === value;
+          <Icon aria-hidden="true" className="size-[17px]" />
+          {inSidebar && !collapsed && (
+            <>
+              <span>{t('theme.theme')}</span>
+              <span aria-hidden="true" className={cn('ml-auto size-2.5 rounded-full', swatches[palette])} />
+            </>
+          )}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        aria-labelledby={modeLabelId}
+        side={inSidebar ? 'right' : 'bottom'}
+        align="end"
+        sideOffset={8}
+        collisionPadding={10}
+        className="w-48"
+      >
+        <DropdownMenuLabel id={modeLabelId}>{t('theme.menu')}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={mode} onValueChange={setTheme} aria-label={t('theme.menu')}>
+          {(['light', 'dark', 'system'] as const).map(key => {
+            const ModeIcon = modes[key];
             return (
-              <button
-                key={value}
-                type="button"
-                role="menuitemradio"
-                aria-checked={isActive}
-                onClick={() => {
-                  setTheme(value);
-                  setOpen(false);
-                }}
-                className={cn(
-                  'flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm transition-colors',
-                  isActive
-                    ? 'bg-cyan/10 text-foreground'
-                    : 'text-secondary-text hover:bg-hover hover:text-foreground'
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <Icon className="h-4 w-4" />
-                  {t(labelKey)}
-                </span>
-                {isActive ? <Check className="h-4 w-4 text-cyan" /> : null}
-              </button>
+              <DropdownMenuRadioItem key={key} value={key}>
+                <ModeIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+                {t(`theme.${key}`)}
+              </DropdownMenuRadioItem>
             );
           })}
-        </div>
-      ) : null}
-    </div>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>{t('theme.palette')}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={palette} onValueChange={setPalette} aria-label={t('theme.palette')}>
+          {palettes.map(key => (
+            <DropdownMenuRadioItem key={key} value={key}>
+              <span aria-hidden="true" className={cn('mx-0.5 size-3 rounded-full', swatches[key])} />
+              {t(`theme.${key}`)}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
-};
+}

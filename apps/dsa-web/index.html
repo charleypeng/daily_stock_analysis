@@ -1,21 +1,29 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/svg+xml" href="/dsa.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script>
       (() => {
         const storageKey = 'theme';
         const root = document.documentElement;
-        const storedTheme = localStorage.getItem(storageKey);
-        const theme = storedTheme === 'light' || storedTheme === 'dark' ? storedTheme : 'dark';
+        let storedTheme;
+        try {
+          storedTheme = localStorage.getItem(storageKey);
+          const palette = localStorage.getItem('dsa.palette');
+          if (['cobalt', 'jade', 'amber', 'violet'].includes(palette)) root.dataset.palette = palette;
+        } catch {
+          // The dark default also works when browser storage is disabled.
+        }
+        const followLightSystem = storedTheme === 'system' && window.matchMedia('(prefers-color-scheme: light)').matches;
+        const theme = storedTheme === 'light' || followLightSystem ? 'light' : 'dark';
         root.classList.remove('light', 'dark');
         root.classList.add(theme);
         root.style.colorScheme = theme;
       })();
     </script>
-    <title>dsa-web</title>
+    <title>Daily Stock Analysis</title>
   </head>
   <body>
     <div id="root"></div>

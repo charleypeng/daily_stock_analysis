@@ -11,6 +11,7 @@ import type {
   LLMCapabilityCheckResult,
 } from '../../types/systemConfig';
 import { ApiErrorAlert, Badge, Button, InlineAlert, Input, Select, StatusDot, Tooltip } from '../common';
+import { Button as ButtonPrimitive } from '../ui/button';
 import type { ChannelProtocol } from './llmProviderTemplates';
 import {
   LLM_PROVIDER_TEMPLATES,
@@ -2733,7 +2734,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <h3 className="text-base font-semibold text-foreground">{text.headerTitle}</h3>
-            <Badge variant="info" className="settings-accent-badge">{text.headerBadge}</Badge>
+            <Badge className="border-primary/20 bg-primary/10 text-primary">{text.headerBadge}</Badge>
           </div>
           <p className="text-xs text-muted-text">
             {text.headerDesc}
@@ -2769,14 +2770,11 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
                   className="min-w-0 flex-1"
                 />
                 {registration ? (
-                  <a
-                    href={registration.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="settings-button-secondary inline-flex h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border px-3 text-sm font-medium transition-all duration-200 hover:translate-y-[-1px] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan/15"
-                  >
-                    {registration.label}
-                  </a>
+                  <ButtonPrimitive asChild variant="outline" size="lg" className="shrink-0 whitespace-nowrap px-3">
+                    <a href={registration.url} target="_blank" rel="noopener noreferrer">
+                      {registration.label}
+                    </a>
+                  </ButtonPrimitive>
                 ) : null}
               </div>
             </div>

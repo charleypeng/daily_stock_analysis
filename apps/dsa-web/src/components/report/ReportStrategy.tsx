@@ -4,6 +4,8 @@ import { LineChart } from 'lucide-react';
 import { stocksApi, type StockHistoryResponse, type StockKLineItem } from '../../api/stocks';
 import type { ReportLanguage, ReportStrategy as ReportStrategyType } from '../../types/analysis';
 import { Card } from '../common';
+import { Button } from '../ui/button';
+import { PriceLevelGrid } from './PriceLevelGrid';
 import { DashboardPanelHeader } from '../dashboard';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 
@@ -51,12 +53,6 @@ interface ChartState {
   priceAdjustment?: StockHistoryResponse['priceAdjustment'];
   ohlcSynthesized?: boolean | null;
   failed: boolean;
-}
-
-interface StrategyItemProps {
-  label: string;
-  value?: string;
-  tone: string;
 }
 
 const EMPTY_STRATEGY_TOKENS = new Set(['', '-', '—', 'N/A', 'n/a', 'None', 'null']);
@@ -140,36 +136,6 @@ function splitStrategyValue(value?: string, label = ''): { primary: string; note
 
   return { primary: cleaned, note: null };
 }
-
-const StrategyItem: React.FC<StrategyItemProps> = ({
-  label,
-  value,
-  tone,
-}) => {
-  const { primary, note } = splitStrategyValue(value, label);
-  return (
-    <div className="home-subpanel home-strategy-card p-3" style={{ ['--home-strategy-tone' as string]: `var(${tone})` }}>
-      <div className="flex min-w-0 flex-col">
-        <span className="home-strategy-label mb-0.5 text-xs">{label}</span>
-        <span
-          className="home-strategy-value break-words text-lg font-bold font-mono leading-snug"
-          style={!primary ? { color: 'var(--text-muted-text)' } : undefined}
-        >
-          {primary || '—'}
-        </span>
-        {note ? (
-          <span className="mt-1 break-words text-xs leading-relaxed text-muted-text">
-            {note}
-          </span>
-        ) : null}
-      </div>
-      <div
-        className="absolute bottom-0 left-0 right-0 h-0.5"
-        style={{ background: `linear-gradient(90deg, transparent, var(${tone}), transparent)` }}
-      />
-    </div>
-  );
-};
 
 /**
  * 策略点位区组件 - 终端风格
@@ -291,20 +257,22 @@ export const ReportStrategy: React.FC<ReportStrategyProps> = ({
       value: strategy.takeProfit,
       tone: '--home-strategy-take',
     },
-  ];
+  ].map(({ label, value, tone }) => ({ label, tone, ...splitStrategyValue(value, label) }));
 
   return (
-    <Card variant="bordered" padding="md" className="home-panel-card">
+    <Card padding="md" className="home-panel-card @container py-[var(--report-gap)] sm:py-[var(--report-gap)]">
       <DashboardPanelHeader
         eyebrow={text.strategyPoints}
         title={text.sniperLevels}
         actions={canShowChart ? (
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
             type="button"
             onClick={handleToggleChart}
             aria-expanded={showChart}
             disabled={isLoadingChart}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-card/70 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-[hsl(var(--primary))/0.5] hover:bg-hover disabled:opacity-60"
+            className="h-8 gap-1.5 px-2.5 text-xs"
           >
             <LineChart className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
             <span>
@@ -312,9 +280,9 @@ export const ReportStrategy: React.FC<ReportStrategyProps> = ({
                 ? text.priceLevelsChart.loading
                 : text.priceLevelsChart.toggle}
             </span>
-          </button>
+          </Button>
         ) : undefined}
-        className="mb-3"
+        className="mb-2"
       />
       {showChart && (chartBars || chartFailed) ? (
         <ChartErrorBoundary
@@ -341,11 +309,11 @@ export const ReportStrategy: React.FC<ReportStrategyProps> = ({
           </Suspense>
         </ChartErrorBoundary>
       ) : null}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {strategyItems.map((item) => (
-          <StrategyItem key={item.label} {...item} />
-        ))}
-      </div>
+      <PriceLevelGrid
+        levels={strategyItems}
+        reportPrice={currentPrice}
+        language={reportLanguage}
+      />
     </Card>
   );
 };

@@ -19,6 +19,34 @@ const baseSummary = {
 };
 
 describe('ReportOverview', () => {
+  it('keeps the saved price precision and distinguishes zero from unavailable readings', () => {
+    const { rerender } = render(
+      <ReportOverview
+        meta={{ ...baseMeta, currentPrice: 0.0056008, changePct: 0 }}
+        summary={{ ...baseSummary, sentimentScore: 0 }}
+      />,
+    );
+    expect(screen.getByText('报告价')).toBeInTheDocument();
+    expect(screen.getByText('0.0056008')).toBeInTheDocument();
+    expect(screen.getByText('0.00%')).toBeInTheDocument();
+    expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '0');
+    rerender(<ReportOverview meta={{ ...baseMeta, currentPrice: 13.015, changePct: 0.002 }} summary={baseSummary} />);
+    expect(screen.getByText('13.015')).toBeInTheDocument();
+    expect(screen.getByText('+0.0020%')).toBeInTheDocument();
+    expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '78');
+    rerender(<ReportOverview meta={{ ...baseMeta, currentPrice: NaN }} summary={{ ...baseSummary, sentimentScore: 111 }} />);
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument();
+    expect(screen.queryByText('报告价')).not.toBeInTheDocument();
+    expect(screen.queryByText(/NaN|111/)).not.toBeInTheDocument();
+  });
+
+  it.each([0, -9, Infinity])('hides unusable report price %s together with its move', currentPrice => {
+    render(<ReportOverview meta={{ ...baseMeta, currentPrice, changePct: 3.5 }} summary={baseSummary} />);
+    expect(screen.queryByText('报告价')).not.toBeInTheDocument();
+    expect(screen.queryByText('+3.50%')).not.toBeInTheDocument();
+    expect(screen.getByText(baseSummary.analysisSummary)).toBeInTheDocument();
+  });
+
   it('renders final market phase and partial-bar labels from report metadata', () => {
     render(
       <ReportOverview

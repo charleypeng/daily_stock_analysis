@@ -6,6 +6,7 @@ import {
   formatCorporateActionLabel,
   formatMoney,
   formatPositionMoney,
+  formatPositionNumber,
   formatPositionPrice,
   formatSideLabel,
   formatSignedPct,
@@ -54,6 +55,21 @@ describe('portfolioFormat', () => {
     expect(formatPositionPrice(missingPosition)).toBe('--');
     expect(formatPositionMoney(123, missingPosition)).toBe('--');
     expect(getPositionPriceLabel(missingPosition)).toBe('缺价');
+  });
+
+  it.each([0, -1, NaN, Infinity])('does not present an unusable price %s or its valuation as a quote', lastPrice => {
+    const row = { ...pricedPosition, lastPrice };
+    expect(formatPositionPrice(row)).toBe('--');
+    expect(formatPositionMoney(123, row)).toBe('--');
+    expect(getPositionPriceLabel(row)).toBe('缺价');
+  });
+
+  it('retains small positions and sub-cent unit prices without showing a false zero', () => {
+    expect(formatPositionPrice({ ...pricedPosition, lastPrice: 0.00000005 })).toBe('0.00000005');
+    expect(formatPositionNumber(0.003215, 'price')).toBe('0.003215');
+    expect(formatPositionNumber(0.0001, 'quantity')).toBe('0.0001');
+    expect(formatPositionNumber(3421, 'quantity')).toBe('3,421.00');
+    expect(formatPositionNumber(NaN, 'price')).toBe('--');
   });
 
   it('formats broker labels and CSV result variants', () => {
