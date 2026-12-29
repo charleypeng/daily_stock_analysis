@@ -346,6 +346,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             "## 认证方式\n"
             "支持可选管理员认证：ADMIN_AUTH_ENABLED=true 时，除登录、状态、健康检查和 "
             "OpenAPI 文档外，/api/v1/* 需要有效管理员会话 Cookie；关闭时不强制认证。"
+            "\n\n/api/gateway/v1/* 默认关闭，使用独立的 Agent 令牌、签名或渠道回调验证。"
         ),
         version="1.0.0",
         lifespan=app_lifespan,
@@ -399,6 +400,9 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     # ============================================================
     
     app.include_router(api_v1_router, prefix="/api/v1")
+    from api.gateway import protect_callback_logs, router as gateway_router
+    protect_callback_logs()
+    app.include_router(gateway_router, prefix="/api/gateway/v1", tags=["Agent gateway"])
     add_error_handlers(app)
     
     # ============================================================

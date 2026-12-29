@@ -660,24 +660,14 @@ def _import_mcp_sdk() -> Tuple[Any, Any, Any]:
 
 def _register_call_tool(server: Any, handler: Any, types: Any) -> None:
     """Register tools/call without SDK pre-validation while preserving CallToolResult."""
-    call_tool = server.call_tool
-    try:
-        params = inspect.signature(call_tool).parameters
-    except (TypeError, ValueError):
-        params = {}
-    if "validate_input" in params:
-        call_tool(validate_input=False)(handler)
-        return
-
-    # Legacy MCP SDKs (e.g. mcp==1.0.0) wrap the @server.call_tool() return value
-    # inside CallToolResult(content=list(results), isError=False), which breaks when
-    # returning a CallToolResult directly and discards isError. Bind directly to
-    # request_handlers[CallToolRequest] when supported by the Server instance.
+    # Even some SDKs that accept validate_input (e.g. 1.15) re-wrap a
+    # CallToolResult as iterable content, losing isError and structuredContent.
+    # Register the typed result directly wherever the SDK supports it.
     request_handlers = getattr(server, "request_handlers", None)
     call_tool_request = getattr(types, "CallToolRequest", None)
     server_result_cls = getattr(types, "ServerResult", None)
     if isinstance(request_handlers, dict) and call_tool_request is not None and server_result_cls is not None:
-        async def legacy_call_tool_handler(req: Any) -> Any:
+        async def handle_call_tool_request(req: Any) -> Any:
             try:
                 req_params = getattr(req, "params", None)
                 tool_name = getattr(req_params, "name", "")
@@ -700,7 +690,16 @@ def _register_call_tool(server: Any, handler: Any, types: Any) -> None:
                     )
                 )
 
-        request_handlers[call_tool_request] = legacy_call_tool_handler
+        request_handlers[call_tool_request] = handle_call_tool_request
+        return
+
+    call_tool = server.call_tool
+    try:
+        params = inspect.signature(call_tool).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "validate_input" in params:
+        call_tool(validate_input=False)(handler)
         return
 
     async def legacy_content_handler(name: str, arguments: Optional[Dict[str, Any]]) -> Any:
@@ -969,6 +968,13 @@ def build_mcp_server(surface: McpReadOnlySurface) -> Tuple[Any, Any]:
     """Build a low-level MCP Server bound to ``surface``."""
     Server, _, types = _import_mcp_sdk()
     server = Server("daily-stock-analysis")
+    # Newer SDKs support tool hints and JSON replies. Keep the read-only host
+    # and early 1.x SDKs on their existing text-only wire format.
+    tool_fields = getattr(types.Tool, "model_fields", {})
+    structured = (
+        getattr(surface, "structured_results", False) is True
+        and "structuredContent" in getattr(types.CallToolResult, "model_fields", {})
+    )
 
     @server.list_tools()
     async def handle_list_tools() -> List[Any]:
@@ -977,20 +983,19 @@ def build_mcp_server(surface: McpReadOnlySurface) -> Tuple[Any, Any]:
                 name=desc["name"],
                 description=desc.get("description") or "",
                 inputSchema=desc.get("inputSchema") or {"type": "object", "properties": {}},
+                **({"annotations": desc["annotations"]} if "annotations" in tool_fields and "annotations" in desc else {}),
+                **({"outputSchema": desc["outputSchema"]} if structured and "outputSchema" in tool_fields else {}),
             )
             for desc in surface.list_tools()
         ]
 
     async def handle_call_tool(name: str, arguments: Optional[Dict[str, Any]]) -> Any:
         result = await asyncio.to_thread(surface.call_tool, name, arguments)
+        text = json.dumps(result, ensure_ascii=False, default=str)
         return types.CallToolResult(
-            content=[
-                types.TextContent(
-                    type="text",
-                    text=json.dumps(result, ensure_ascii=False, default=str),
-                )
-            ],
+            content=[types.TextContent(type="text", text=text)],
             isError=_mcp_tool_result_is_error(result),
+            **({"structuredContent": json.loads(text)} if structured else {}),
         )
 
     _register_call_tool(server, handle_call_tool, types)
@@ -1018,8 +1023,8 @@ async def _serve_stdio_async(surface: McpReadOnlySurface) -> None:
             sys.stdout = prev_stdout
 
 
-def run_mcp_stdio_server(*, include_macro: bool = False) -> int:
-    """Start the blocking read-only MCP stdio server."""
+def run_mcp_stdio_server(*, include_macro: bool = False, gateway: bool = False) -> int:
+    """Start the default read-only or explicitly scoped MCP stdio server."""
     os.environ.setdefault("TQDM_DISABLE", "1")
     _configure_stderr_logging()
 
@@ -1030,7 +1035,19 @@ def run_mcp_stdio_server(*, include_macro: bool = False) -> int:
         return 2
 
     with redirect_stdout(sys.stderr):
-        surface = McpReadOnlySurface(include_macro=include_macro)
+        if gateway:
+            from src.gateway.mcp import GatewayMcpSurface
+            from src.gateway.settings import GatewayError
+            from src.config import setup_env
+
+            setup_env()
+            try:
+                surface = GatewayMcpSurface()
+            except GatewayError as exc:
+                print(exc.code, file=sys.stderr)
+                return 2
+        else:
+            surface = McpReadOnlySurface(include_macro=include_macro)
     asyncio.run(_serve_stdio_async(surface))
     return 0
 
@@ -1038,9 +1055,11 @@ def run_mcp_stdio_server(*, include_macro: bool = False) -> int:
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m src.mcp_server",
-        description="Run Daily Stock Analysis read-only MCP stdio server (requires optional mcp>=1.0.0,<2).",
+        description="Run Daily Stock Analysis MCP stdio server (read-only by default, requires mcp>=1.0.0,<2).",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--gateway", action="store_true", help="Use only the configured agent identity and scopes.")
+    mode.add_argument(
         "--include-macro",
         action="store_true",
         help="Also expose optional fxmacrodata_* tools when available.",
@@ -1050,6 +1069,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_arg_parser().parse_args(argv)
+    if args.gateway:
+        return run_mcp_stdio_server(gateway=True)
     return run_mcp_stdio_server(include_macro=bool(args.include_macro))
 
 

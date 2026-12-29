@@ -14,6 +14,7 @@ from email.mime.image import MIMEImage
 from email.header import Header
 from email.utils import formataddr
 import smtplib
+import ssl
 
 from data_provider.base import normalize_stock_code
 from src.config import Config
@@ -140,6 +141,7 @@ class EmailSender:
         *,
         timeout_seconds: Optional[float] = None,
         viewmodel: Optional[Any] = None,
+        plain_reply: bool = False,
     ) -> bool:
         """
         通过 SMTP 发送邮件（自动识别 SMTP 服务器）
@@ -168,7 +170,7 @@ class EmailSender:
                 date_str = datetime.now().strftime('%Y-%m-%d')
                 subject = f"📈 股票智能分析报告 - {date_str}"
 
-            sanitized_content = strip_hidden_markdown_metadata(content or "").strip()
+            sanitized_content = content if plain_reply else strip_hidden_markdown_metadata(content or "").strip()
             if not sanitized_content and viewmodel is not None:
                 sanitized_content = strip_hidden_markdown_metadata(
                     str(getattr(viewmodel, "markdown_fallback", "") or "")
@@ -176,9 +178,9 @@ class EmailSender:
 
             # 优先使用结构化 ViewModel 渲染卡片 HTML，失败或未提供时回退 Markdown HTML
             html_content: Optional[str] = None
-            if viewmodel is not None:
+            if viewmodel is not None and not plain_reply:
                 html_content = render_email_card_html(viewmodel)
-            if not html_content:
+            if not plain_reply and not html_content:
                 html_content = markdown_to_html_document(sanitized_content)
             
             # 构建邮件
@@ -189,9 +191,11 @@ class EmailSender:
             
             # 添加纯文本和 HTML 两个版本
             text_part = MIMEText(sanitized_content, 'plain', 'utf-8')
-            html_part = MIMEText(html_content, 'html', 'utf-8')
             msg.attach(text_part)
-            msg.attach(html_part)
+            if plain_reply:
+                msg["Auto-Submitted"] = "auto-replied"
+            else:
+                msg.attach(MIMEText(html_content, 'html', 'utf-8'))
             
             # 自动识别 SMTP 配置
             domain = sender.split('@')[-1].lower()
@@ -212,26 +216,28 @@ class EmailSender:
             # 根据配置选择连接方式
             if use_ssl:
                 # SSL 连接（端口 465）
-                server = smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=timeout_seconds or 30)
+                server = smtplib.SMTP_SSL(
+                    smtp_server, smtp_port, timeout=timeout_seconds or 30, context=ssl.create_default_context(),
+                )
             else:
                 # TLS 连接（端口 587）
                 server = smtplib.SMTP(smtp_server, smtp_port, timeout=timeout_seconds or 30)
-                server.starttls()
+                server.starttls(context=ssl.create_default_context())
             
             server.login(sender, password)
             server.send_message(msg)
             
-            logger.info(f"Email sent successfully to recipients: {receivers}")
+            logger.info("Email sent successfully to %d recipient(s)", len(receivers))
             return True
             
         except smtplib.SMTPAuthenticationError:
             logger.error("Email send failed: authentication error, please check email and auth code")
             return False
         except smtplib.SMTPConnectError as e:
-            logger.error(f"Email send failed: unable to connect to SMTP server - {e}")
+            logger.error("Email send failed: unable to connect to SMTP server (%s)", type(e).__name__)
             return False
         except Exception as e:
-            logger.error(f"Failed to send email: {e}")
+            logger.error("Failed to send email (%s)", type(e).__name__)
             return False
         finally:
             self._close_server(server)

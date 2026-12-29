@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from contextlib import aclosing, contextmanager
 from typing import Annotated, Literal
 
@@ -139,6 +140,19 @@ async def trades(
     bucket_seconds: Literal["1", "5", "15", "60"] = "5",
 ):
     """Stream trade/flow snapshots, simulated fills, bar closes and session boundaries."""
+    return trade_stream(request, symbol, feeds, provider, bucket_seconds)
+
+
+def trade_stream(
+    request: Request,
+    symbol: str,
+    feeds: MarketFeedService,
+    provider: str,
+    bucket_seconds: str,
+    *,
+    duration_seconds: int | None = None,
+) -> StreamingResponse:
+    """One shared producer for browser and separately authorized machine clients."""
     with _translate():
         feeds.select(instrument(symbol), provider, streaming=True)
     if not hasattr(request.app.state, "quant_ticks"):
@@ -147,9 +161,13 @@ async def trades(
     hub = request.app.state.quant_ticks
 
     async def messages():
+        deadline = time.monotonic() + duration_seconds if duration_seconds else None
         async with aclosing(hub.events(symbol, provider, plan)) as events:
             async for event, data in events:
                 if await request.is_disconnected():
+                    return
+                if deadline is not None and time.monotonic() >= deadline:
+                    yield 'event: end\ndata: {"reason": "reauthenticate"}\n\n'
                     return
                 yield f"event: {event}\ndata: {json.dumps(data, allow_nan=False)}\n\n"
 
