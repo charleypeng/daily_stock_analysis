@@ -120,7 +120,30 @@ def _section_text(lines: List[str], count: int, days: int, language: str) -> str
     )
 
 
-def _history_code_candidates(code: str) -> List[str]:
+def stock_subject(code: str, market: Optional[str] = None) -> str:
+    """Resolve the same fully qualified identity for analysis and portfolio rows."""
+    from src.services.stock_code_utils import resolve_daily_stock_identity
+    from src.services.stock_list_parser import ParseStatus, parse_analysis_target
+
+    target = parse_analysis_target(code)
+    if target.asset_type == ParseStatus.INDEX and not market:
+        return f"index:{target.canonical_id}"
+    identity = resolve_daily_stock_identity(code, market_hint=market)
+    if not identity or (market and identity.market != market):
+        raise ValueError("Unresolved memory subject")
+    if identity.market == "hk":
+        symbol = "hk" + identity.normalized_code
+    elif identity.market in {"jp", "kr", "tw", "au"}:
+        symbol = identity.refill_code or identity.normalized_code
+    else:
+        symbol = target.canonical_id
+    if not re.fullmatch(r"[A-Za-z0-9.^_-]{1,24}", symbol):
+        raise ValueError("Invalid memory symbol")
+    return f"{identity.market}:{symbol}"
+
+
+def memory_history_candidates(code: str) -> List[str]:
+    """Filter legacy aliases by asset and market before the SQL row limit."""
     text = str(code or "").strip()
     if not text:
         return []
@@ -148,7 +171,20 @@ def _history_code_candidates(code: str) -> List[str]:
                 return [text]
         except Exception:
             return [text]
-    return candidates
+    # History search can include every interpretation of a numeric code.
+    # Memory must not mix these (e.g. 005930.KS and 005930.SZ).
+    try:
+        subject = stock_subject(text)
+    except ValueError:
+        return [text]
+    matches = []
+    for candidate in candidates:
+        try:
+            if stock_subject(candidate) == subject:
+                matches.append(candidate)
+        except ValueError:
+            continue
+    return matches or [text]
 
 
 def build_analysis_memory_section(
@@ -168,7 +204,7 @@ def build_analysis_memory_section(
     if not code:
         return ""
     language = report_language if report_language in ("en", "ko") else "zh"
-    candidates = [c for c in _history_code_candidates(code) if c]
+    candidates = memory_history_candidates(code)
     if not candidates:
         return ""
     try:

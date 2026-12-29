@@ -1,4 +1,5 @@
 import { StrictMode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { historyApi } from '../../../api/history';
@@ -47,6 +48,16 @@ const diagnosticSummary: RunDiagnosticSummary = {
 };
 
 describe('ReportDiagnostics', () => {
+  it('links to the task receipt using only a server trace ID', () => {
+    const traceId = 'c'.repeat(32);
+    const { rerender } = render(
+      <MemoryRouter><ReportDiagnostics summary={{ ...diagnosticSummary, traceId }} language="en" /></MemoryRouter>,
+    );
+    expect(screen.getByText('View task usage').closest('a')).toHaveAttribute('href', `/usage?trace_id=${traceId}`);
+    rerender(<MemoryRouter><ReportDiagnostics summary={diagnosticSummary} language="en" /></MemoryRouter>);
+    expect(screen.queryByText('View task usage')).toBeNull();
+  });
+
   let originalClipboard: PropertyDescriptor | undefined;
   let originalExecCommand: PropertyDescriptor | undefined;
 

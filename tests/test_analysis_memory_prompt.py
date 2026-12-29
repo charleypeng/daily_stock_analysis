@@ -172,6 +172,23 @@ class TestAnalysisMemoryPrompt:
 
 
 class TestAnalysisMemoryStorageIntegration:
+    @pytest.mark.parametrize("code, same, other", [
+        ("005930.SZ", "SZ005930", "005930.KS"),
+        ("005930.KS", "005930", "005930.SZ"),
+        ("7203.T", "7203", "07203.HK"),
+        ("2330.TW", "2330.TW", "2330.TWO"),
+        ("sh000300", "SZ399300", "000300"),
+        ("00700.HK", "HK00700", "00700.KS"),
+    ])
+    def test_market_and_asset_identity_precede_limit_for_both_memory_paths(self, isolated_db, code, same, other):
+        now = datetime.now()
+        _insert_history(isolated_db, code=same, query_id="same", created_at=now - timedelta(hours=1), score=71)
+        _insert_history(isolated_db, code=other, query_id="other", created_at=now, score=98)
+        section = build_analysis_memory_section(code, db=isolated_db, limit=1)
+        assert "score=71" in section and "score=98" not in section
+        entries = AgentMemory(enabled=True).get_stock_history(code, limit=1)
+        assert [entry.sentiment_score for entry in entries] == [71]
+
     def test_replay_filters_before_limit_and_anchors_the_window_to_the_analysis(self, isolated_db):
         cutoff = datetime(2024, 5, 7, 10, tzinfo=timezone(timedelta(hours=8)))
         local = cutoff.astimezone().replace(tzinfo=None)

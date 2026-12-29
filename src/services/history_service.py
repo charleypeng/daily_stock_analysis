@@ -45,6 +45,7 @@ from src.report_language import (
 )
 from src.storage import DatabaseManager
 from src.services.run_diagnostics import build_run_diagnostic_summary
+from src.schemas.skill_revision import stored_skill_revisions
 from src.services.news_citations import citation_markdown, stored_news_citations
 from src.services.empty_news import (
     empty_news_disclosure,
@@ -1553,7 +1554,8 @@ class HistoryService:
                 sector_position=raw_result.get("sector_position", ""),
                 company_highlights=raw_result.get("company_highlights", ""),
                 news_summary=raw_result.get("news_summary", record.news_content or ""),
-                news_citations=stored_news_citations(raw_result, record.code),
+                news_citations=stored_news_citations(raw_result, record.code, as_of=record.created_at),
+                skill_versions=[revision.model_dump() for revision in stored_skill_revisions(raw_result)],
                 market_sentiment=raw_result.get("market_sentiment", ""),
                 hot_topics=raw_result.get("hot_topics", ""),
                 analysis_summary=raw_result.get("analysis_summary", record.analysis_summary or ""),
@@ -1959,6 +1961,17 @@ class HistoryService:
                 ])
 
         report_lines.extend(citation_markdown(result, report_language))
+        revisions = stored_skill_revisions({"skill_versions": getattr(result, "skill_versions", None)})
+        if revisions:
+            report_lines.extend([_label("#### Research methods", "#### 研究方法版本", "#### 연구 방법 버전"), ""])
+            for revision in revisions:
+                source = (_label("Built-in", "内置", "내장") if revision.source == "builtin"
+                          else _label("Local", "本地", "로컬"))
+                markets = ", ".join(m.upper() for m in revision.markets)
+                report_lines.append(
+                    f"- `{revision.name}@{revision.version}` · {source} · {markets} · SHA-256 `{revision.sha256}`"
+                )
+            report_lines.append("")
 
         # ========== 底部 ==========
         report_lines.extend([

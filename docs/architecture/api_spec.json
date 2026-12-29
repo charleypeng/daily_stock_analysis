@@ -4706,6 +4706,90 @@
           }
         }
       }
+    },
+    "/api/v1/agent/chat": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Agent Chat",
+        "description": "Chat with the AI Agent without progress events.",
+        "operationId": "agent_chat_api_v1_agent_chat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agent/chat/stream": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Agent Chat Stream",
+        "description": "Chat with the AI Agent, streaming progress via SSE.\nEach SSE event is a JSON object with a 'type' field.\nThe accepted and terminal events share a server-generated trace_id for usage.\nClose the connection to stop further work when can_stop is true.\n  - accepted: user turn saved, includes request_id, session state and can_stop\n  - thinking: AI is deciding next action\n  - stage_start: an agent or orchestrator stage has begun\n  - stage_done: an agent or orchestrator stage finished\n  - tool_start: a tool call has begun\n  - tool_done: a tool call finished\n  - generating: final answer being generated\n  - pipeline_timeout: analysis stopped because the stage/pipeline budget expired\n  - pipeline_budget_skipped: analysis stopped before an unstarted stage\n    because the remaining budget was too low for useful work\n  - done: analysis complete, contains 'content' and 'success'\n  - error: error occurred, contains 'message'",
+        "operationId": "agent_chat_stream_api_v1_agent_chat_stream_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7903,6 +7987,22 @@
                 ],
                 "title": "News Citations",
                 "description": "分析时使用的外部新闻引用"
+              },
+              "skill_versions": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/components/schemas/SkillRevision"
+                    },
+                    "type": "array",
+                    "maxItems": 12
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Skill Versions",
+                "description": "分析时使用的研究方法版本"
               }
             }
           },
@@ -13975,6 +14075,267 @@
           "skills"
         ],
         "title": "SkillsResponse"
+      },
+      "ActiveStockContextResponse": {
+        "properties": {
+          "stock_code": {
+            "type": "string",
+            "title": "Stock Code"
+          },
+          "stock_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stock Name"
+          },
+          "canonical_id": {
+            "type": "string",
+            "title": "Canonical Id"
+          },
+          "asset_type": {
+            "type": "string",
+            "title": "Asset Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stock_code",
+          "stock_name",
+          "canonical_id",
+          "asset_type"
+        ],
+        "title": "ActiveStockContextResponse"
+      },
+      "SessionStateResponse": {
+        "properties": {
+          "selected_skill_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Skill Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "selected_skill_ids"
+        ],
+        "title": "SessionStateResponse"
+      },
+      "ChatRequest": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "session_generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Generation"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "skills": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skills"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "ChatRequest"
+      },
+      "ChatResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id",
+            "description": "Server-generated usage trace for this turn"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "active_stock_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActiveStockContextResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_state_version": {
+            "type": "integer",
+            "title": "Session State Version"
+          },
+          "session_generation": {
+            "type": "string",
+            "title": "Session Generation"
+          },
+          "session_state": {
+            "$ref": "#/components/schemas/SessionStateResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "success",
+          "content",
+          "session_id",
+          "active_stock_context",
+          "session_state_version",
+          "session_generation",
+          "session_state"
+        ],
+        "title": "ChatResponse"
+      },
+      "SkillRevision": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "title": "Name"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}$",
+            "title": "Version"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "builtin",
+              "local"
+            ],
+            "title": "Source"
+          },
+          "markets": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "cn",
+                "hk",
+                "us",
+                "jp",
+                "kr",
+                "tw",
+                "au"
+              ]
+            },
+            "type": "array",
+            "maxItems": 7,
+            "minItems": 1,
+            "title": "Markets"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "version",
+          "source",
+          "markets",
+          "sha256"
+        ],
+        "title": "SkillRevision",
+        "description": "Only provenance from the saved report, without prompts or local paths."
       }
     },
     "securitySchemes": {

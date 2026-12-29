@@ -28,6 +28,7 @@ from src.services.decision_signal_service import (
     DecisionSignalService,
 )
 from src.services.stock_code_utils import resolve_daily_stock_identity
+from src.services.stock_list_parser import ParseStatus, parse_analysis_target
 from src.services.stock_daily_window_resolver import resolve_stock_daily_window
 from src.storage import (
     DatabaseManager,
@@ -581,7 +582,18 @@ class DecisionSignalOutcomeService:
         code = str(stock_code or "").strip()
         if not code:
             raise ValueError("stock_code must not be empty")
-        filter_codes = DecisionSignalService._stock_filter_codes(code) or [code]
+        # A registered index must not inherit its bare-number stock's review.
+        # Persisted stock signals may also share a numeric code across markets.
+        target = parse_analysis_target(code)
+        market = None
+        if target.asset_type == ParseStatus.INDEX:
+            filter_codes = [target.canonical_id]
+        else:
+            identity = resolve_daily_stock_identity(code)
+            market = identity.market if identity else None
+            filter_codes = DecisionSignalService._stock_filter_codes(code) or [code]
+            if identity and code.isdigit() and market in {"jp", "kr", "tw"} and identity.refill_code:
+                filter_codes = [identity.refill_code, code]
         canonical_code = filter_codes[0]
         horizon_norm = self._normalize_optional_enum(
             horizon, frozenset(SUPPORTED_OUTCOME_HORIZONS), "horizon"
@@ -594,6 +606,7 @@ class DecisionSignalOutcomeService:
             statuses=list(DEFAULT_STATS_STATUSES),
             stock_codes=filter_codes,
             available_by=cutoff,
+            market=market,
         )
         rows = [stats_row.outcome for stats_row in stats_rows]
         aggregate = self._aggregate(rows)

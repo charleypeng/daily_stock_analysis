@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Activity, Check, ChevronDown, Copy, TriangleAlert, Workflow } from 'lucide-react';
 import { AnalysisContextSummary } from './AnalysisContextSummary';
 import { historyApi } from '../../api/history';
@@ -14,6 +15,7 @@ import type {
 } from '../../types/analysis';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { normalizeReportLanguage } from '../../utils/reportLanguage';
+import { isUsageTraceId, usageTracePath } from '../../utils/usageTrace';
 import { Badge, Button, Card, StatusDot } from '../common';
 
 interface ReportDiagnosticsProps {
@@ -51,6 +53,7 @@ const TEXT = {
     missingNews: '（初始输入没有新闻，后续是否补充未记录）',
     input: { available: '已进入分析', missing: '未进入分析', not_supported: '不支持此项', fetch_failed: '获取失败，未进入分析', partial: '部分输入', fallback: '备用数据', stale: '数据过期', estimated: '估算数据', unknown: '未记录输入情况' },
     advanced: '高级字段',
+    viewUsage: '查看本次用量',
     copy: '复制排障信息',
     copied: '已复制',
     copyFailed: '复制失败',
@@ -83,6 +86,7 @@ const TEXT = {
     missingNews: 'The initial input had no news. Later additions were not tracked.',
     input: { available: 'Included', missing: 'Not included', not_supported: 'Unsupported', fetch_failed: 'Fetch failed, not included', partial: 'Partial input', fallback: 'Fallback data', stale: 'Stale data', estimated: 'Estimated data', unknown: 'Input not recorded' },
     advanced: 'Advanced Fields',
+    viewUsage: 'View task usage',
     copy: 'Copy diagnostics',
     copied: 'Copied',
     copyFailed: 'Copy failed',
@@ -115,6 +119,7 @@ const TEXT = {
     missingNews: '초기 입력에 뉴스가 없었으며 이후 추가 여부는 기록되지 않았습니다.',
     input: { available: '분석에 포함', missing: '분석에 미포함', not_supported: '지원 안 됨', fetch_failed: '수집 실패로 미포함', partial: '일부 입력', fallback: '대체 데이터', stale: '오래된 데이터', estimated: '추정 데이터', unknown: '입력 기록 없음' },
     advanced: '고급 필드',
+    viewUsage: '이번 작업 사용량 보기',
     copy: '진단 정보 복사',
     copied: '복사됨',
     copyFailed: '복사 실패',
@@ -458,6 +463,11 @@ export const ReportDiagnostics: React.FC<ReportDiagnosticsProps> = ({
           <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
             {showReason && <p className="min-w-0 text-sm leading-6 text-foreground">{reason}</p>}
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {isUsageTraceId(visibleSummary.traceId) && (
+                <Link to={usageTracePath(visibleSummary.traceId)} className="text-xs text-foreground hover:underline">
+                  {text.viewUsage}
+                </Link>
+              )}
               {recordId !== undefined && onOpenRunFlow ? (
                 <Button
                   variant="ghost"

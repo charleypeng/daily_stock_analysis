@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sys
 import textwrap
+import threading
 
 import pytest
 from sqlalchemy import select
@@ -178,6 +179,51 @@ def _prompt(db, code="600519", **kwargs):
     return build_analysis_memory_section(code, config=get_config(), db=db, **kwargs)
 
 
+def test_cancelled_turn_stops_inflight_memory_read_and_releases_the_slot(database, monkeypatch, caplog):
+    from src.core.stock_execution_context import StockCancellationToken, set_current_stock_cancellation
+
+    started = threading.Event()
+    release = threading.Event()
+    token = StockCancellationToken()
+    monkeypatch.setattr(memory, "_READ_SLOTS", threading.BoundedSemaphore(1))
+
+    class SilentSearch(MemoryServer):
+        def respond(self, req, handler):
+            data = req["body"]
+            if data["method"] == "notifications/cancelled":
+                return _send_json(handler, 202, {})
+            if data["params"].get("name") == "memory_search" and not release.is_set():
+                started.set()
+                release.wait(6)
+            return super().respond(req, handler)
+
+    def worker():
+        previous = set_current_stock_cancellation(token)
+        try:
+            return _prompt(database)
+        finally:
+            set_current_stock_cancellation(previous)
+
+    with SilentSearch() as server, ThreadPoolExecutor(1) as pool:
+        _configure(server, portfolio=False)
+        future = pool.submit(worker)
+        try:
+            assert started.wait(3)
+            token.cancel()
+            assert future.result(timeout=2) == ""
+            lookup, cancel = (row["body"] for row in server.requests[-2:])
+            assert lookup["params"]["name"] == "memory_search"
+            assert cancel["method"] == "notifications/cancelled"
+            assert cancel["params"] == {"requestId": lookup["id"]}
+        finally:
+            release.set()
+        assert not server.writes and _KEY not in caplog.text
+        assert pool.submit(worker).result(timeout=2) == ""
+        assert server.requests[-1]["body"]["method"] == "notifications/cancelled"
+        assert _prompt(database) == ""
+        assert server.requests[-1]["body"]["params"]["name"] == "memory_search"
+
+
 def test_empty_reconciliation_still_checks_project_access_without_saving(database, monkeypatch, capsys):
     with MemoryServer() as server:
         cfg = _configure(server)
@@ -253,6 +299,22 @@ def test_project_opt_in_is_independent_of_search_and_ledger(database):
         assert len(server.writes) == 2
         assert memory.sync_recent(database, cfg, write=True) == (3, 1, 2)
         assert memory.sync_recent(database, cfg, write=True) == (3, 0, 3)
+
+
+@pytest.mark.parametrize("summary", [
+    "趋势平稳，你的持仓成本价为 123.45，本次不调整。",
+    "Your position is unchanged.\nAverage cost 123.45, consider waiting.",
+    "보유 주식 평단가 123.45, 아직 관망합니다.",
+])
+def test_report_prose_cannot_bypass_separate_portfolio_sync(database, summary):
+    with MemoryServer() as server:
+        _configure(server, portfolio=False)
+        assert database.save_analysis_history(
+            result=AnalysisResult("600519", "sample", 67, "neutral", "hold", action="hold", analysis_summary=summary),
+            report_type="simple", query_id="echo", news_content=None,
+        )
+        write, = server.writes
+        assert "action=hold" in write["text"] and "123.45" not in str(server.calls)
 
 
 def test_incremental_ledger_updates_and_account_selection(database):
@@ -621,6 +683,22 @@ def test_explicit_local_stdio_keeps_secrets_out_of_arguments_and_environment(
     assert memory.main() == 0 and "unchanged=1" in capsys.readouterr().out
     cfg.database_path = str(db_path.with_name("absent.db"))
     assert memory.main() == 1 and not Path(cfg.database_path).exists()
+
+
+def test_confirmed_chat_uses_the_exchange_even_when_the_display_code_is_shared(database):
+    from src.services.agent_chat_session_service import AgentChatSessionService
+
+    service = AgentChatSessionService(database)
+    with MemoryServer() as server:
+        cfg = _configure(server, portfolio=False)
+        assert _report(database, "korea", "005930.KS")
+        cn = service.prepare_session_turn(cfg, "cn", "分析 005930.SZ", [])
+        assert cn.active_stock_context["canonical_id"] == "sz005930"
+        assert not cn.memory_section
+        assert memory.topic_tag("cn:sz005930") in server.calls[-1]["arguments"]["tags"]
+        kr = service.prepare_session_turn(cfg, "kr", "分析 005930.KS", [])
+        assert "action=hold" in kr.memory_section
+        assert memory.topic_tag("kr:005930.KS") in server.calls[-1]["arguments"]["tags"]
 
 
 def test_web_chat_never_selects_an_account_or_a_symbol_from_unverified_client_hints(database):

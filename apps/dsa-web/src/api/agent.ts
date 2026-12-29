@@ -97,6 +97,7 @@ export function decodeChatState(payload: unknown, source: 'detail' | 'accepted' 
 }
 
 export interface ChatResponse extends ChatStateFields {
+  trace_id?: string | null;
   success: boolean;
   content: string;
   session_id: string;

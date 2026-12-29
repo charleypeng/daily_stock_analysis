@@ -41,7 +41,7 @@ flowchart LR
     STDIO --> TOOLS[受限 ToolSurface]
 ```
 
-目标是由 DSA 绑定已验证的身份、标的和分析截止时点。Agent 使用现有模型渠道发送带工具声明的请求。模型返回调用意图后，由 DSA 校验参数并执行内建工具或已授权的外部工具。经过筛选的结果回到同一次分析，正式报告及运行记录保存在 DSA。定时任务由原调度器持有，通知沿用原有策略和防重复机制。[问股运行时](../src/agent/factory.py) · [通知](../src/notification.py)
+DSA 在单人 Linux 实例上核对市场、标的、所选组合和分析截止时点。Agent 使用现有模型渠道发送带工具声明的请求。模型返回调用意图后，由 DSA 校验参数并执行内建工具或已授权的外部工具。经过筛选的结果回到同一次分析，正式报告及运行记录保存在 DSA。定时任务由原调度器持有，通知沿用原有策略和防重复机制。[问股运行时](../src/agent/factory.py) · [通知](../src/notification.py)
 
 ### 模型、工具与证据（M1）
 
@@ -51,7 +51,7 @@ flowchart LR
 
 ### 记忆、角色与技能（M2）
 
-- **个人记忆。** 当前分支按单人部署实现。服务端指定已注册的 Magpie 项目和传输方式，启用后使用项目范围。模型、问股会话、请求头和组合名称不能选择写入目标。持仓、成本与交易复盘需单独开启。多用户共享服务请保持关闭。[分析提示](../src/analysis_memory_prompt.py) · [同步服务](../src/services/magpie_memory.py)
+- **个人记忆。** 当前分支按单人部署实现。服务端指定已注册的 Magpie 项目和传输方式，启用后使用项目范围。模型、问股会话、请求头和组合名称不能选择写入目标。持仓、成本与交易复盘需单独开启。普通问股、比较请求和客户端输入均不能指定组合编号。[分析提示](../src/analysis_memory_prompt.py) · [同步服务](../src/services/magpie_memory.py)
 - **历史时点。** 分析以服务器选择的截止时点读取历史，过滤后才取最近记录。Magpie 召回结果要能与本地来源、市场、标的、时间、版本内容和组合匹配。只保留最新状态的来源无法重建旧版本。晚到数据、已删除的来源和未经验证的远端文本均不进入分析。[Magpie 远程记忆](https://usemagpie.ai/docs/remote#memory-from-other-computers)
 - **多角色研究。** 复用 single/multi 和深研。技术角色读行情与策略，情报角色读获准证据，风险角色只读获准组合与约束，决策角色汇总证据、缺口和分歧。按需评估反方复核。记录实际模型、工具、证据 ID、角色结果和缺失原因。共享总预算，每个角色有独立超时和工具权限，局部超时允许业务继续并标记缺口。[角色编排](../src/agent/orchestrator.py) · [深研](../src/agent/research.py)
 - **策略技能。** 先用一个可复现的方法样例验证来源、适用范围、允许工具、版本、审核、更新与回退，历史报告保留使用版本。复用策略 YAML 与 `SKILL.md`，拒绝技能自动执行命令、插件、钩子或未批准工具。远端 Library 的可见性和下载权限独立核验。[技能加载](../src/agent/skills/base.py) · [Magpie Library](https://usemagpie.ai/docs/library)
@@ -72,7 +72,7 @@ flowchart LR
 | [M1 · 模型与工具接入](https://github.com/charleypeng/daily_stock_analysis/milestone/1) | [MP-01 · 模型网关与独立回退](https://github.com/charleypeng/daily_stock_analysis/issues/2) | P0 | 无 | 模拟普通研报、流式问股和工具往返。校验线上报文的模型 ID、配置优先级、429、断网、超时与部分输出。禁用后旧渠道通过回归。 |
 | M1 | [MP-02 · 受控 MCP 客户端](https://github.com/charleypeng/daily_stock_analysis/issues/3) | P0 | 无 | 本地模拟握手、发现、调用、取消及容器依赖。拒绝未授权工具、错误参数、递归、越界标的和超大结果。 |
 | M1 | [MP-03 · 新闻与网页证据](https://github.com/charleypeng/daily_stock_analysis/issues/4) | P1 | MP-02 | 同名标的、重复、过期、未来材料及异常重定向不污染报告。搜索失败标明证据缺口，行情字段稳定。 |
-| [M2 · 研究记忆与 Agent](https://github.com/charleypeng/daily_stock_analysis/milestone/2) | [MP-04 · 记忆隔离与历史时点](https://github.com/charleypeng/daily_stock_analysis/issues/5) | P0 | 无 | 本分支采用单人方案。验证项目、两组合、异市同号、另一标的、纠错、删除、过期和历史截止。原议题的双用户验收不适用。 |
+| [M2 · 研究记忆与 Agent](https://github.com/charleypeng/daily_stock_analysis/milestone/2) | [MP-04 · 个人研究记忆与历史时点](https://github.com/charleypeng/daily_stock_analysis/issues/5) | P0 | 无 | 核对项目、同股不同组合、异市同号、指数与同号股票、纠错、删除、过期和历史截止。 |
 | M2 | [MP-05 · 多角色权限与证据](https://github.com/charleypeng/daily_stock_analysis/issues/6) | P1 | MP-01、MP-04 | 同一合成案例走单角色和多角色。核对实际模型、证据、角色分歧、超时缺口和总预算。 |
 | M2 | [MP-06 · 可审核的技能目录](https://github.com/charleypeng/daily_stock_analysis/issues/7) | P1 | MP-05 | 一个合成技能样例验证审核、工具限制、历史版本、更新、回退与旧策略兼容。 |
 | [M3 · 研报与运行管理](https://github.com/charleypeng/daily_stock_analysis/milestone/3) | [MP-07 · 私有交互研报](https://github.com/charleypeng/daily_stock_analysis/issues/8) | P1 | MP-03 | 从合成历史报告导出。验证追溯、版本、脱敏、访问控制、HTML 隔离和导出失败时原报告可读。 |
@@ -90,13 +90,13 @@ flowchart LR
 后续联合验收按以下顺序执行。
 
 1. 用一个合成选股结果、一个标的和一份存档报告串起原有自选与问股入口，保持通知关闭。先以本地模拟网关和 MCP 服务核验普通与流式请求、一次合法工具调用、证据引用和原路径回归。
-2. 加入限流、断网、超时、取消、重复请求、异股和晚于 `as_of` 的证据。核验既有搜索或直连模型接管，部分输出和有副作用的操作不会自动重放。启用记忆时补用户与组合隔离测试。
+2. 加入限流、断网、超时、取消、重复请求、异股和晚于 `as_of` 的证据。核验既有搜索或直连模型接管，部分输出和有副作用的操作不会自动重放。启用记忆时核对组合选择和历史时点。
 3. 离线通过后，再在经授权的沙箱用专用凭据核验模型目录、小额不推送的调用、MCP 可见清单与握手，以及所用部署网络的可达性。记录运行版本、实际路由、结果和脱敏用量。
 4. 演练停用外部工具与网关渠道、恢复角色原配置、回退技能版本、关闭导出与撤回共享。若引入持久化迁移，先保留旧读写契约，按实际迁移提供快照与恢复演练。关闭集成后复验已有报告、调度和推送去重。
 
 ### MP-04 单人研究记忆与时点回放
 
-本集成采用个人实例范围，沿用既有[管理员登录](../src/auth.py)。与原议题的多用户设计有区别。多个使用者共享同一实例时，无法用该密码区分个人，请勿打开私人同步。完整设置与恢复步骤见[使用指南](../docs/full-guide.md#单人实例的-magpie-研究记忆)。
+本集成采用个人实例范围，沿用既有[管理员登录](../src/auth.py)。仅由服务端选择研究记忆项目，持仓分析从已选组合确定范围。完整设置与恢复步骤见[使用指南](../docs/full-guide.md#单人实例的-magpie-研究记忆)。
 
 1. 配置 `MAGPIE_MEMORY_PROJECT` 后，[MCP 客户端](../src/agent/magpie_memory_client.py)通过 `memory_context` 确认项目键和范围，再以 `project` 范围与 `dsa-research-v1` 标签查找来源。`MAGPIE_MEMORY_TRANSPORT` 选择同源 HTTP 或本机官方 stdio。模型没有记忆写入工具，也没有通用 Hub 访问权。
 2. [本地事务](../src/storage.py)成功后提交报告摘要和回测结果。仅 `MAGPIE_MEMORY_PORTFOLIO=true` 才发送已变动的持仓、FIFO 成本和交易复盘。卖出复盘复用原账本的成本和已实现盈亏，以交易币种记录。只读重算不刷新行情、不写缓存。写入前按来源核对，完成后再读确认。跨进程没有分布式锁，若存在多条同源记录则拒绝更新，需先人工核对。
@@ -106,6 +106,8 @@ flowchart LR
 在根目录运行 `python -m pytest -q tests/test_research_memory.py tests/test_analysis_memory_prompt.py tests/test_agent_analysis_memory.py tests/test_agent_memory_decision_review.py`。使用 `python -m pytest -q tests/test_magpie_gateway.py -k confirmed_chat` 核对普通和流式问股。测试覆盖临时 SQLite、回环 HTTP、进程管道、授权失败、确认丢失、重复回执、账户选择、时点、补录和撤回。
 
 ### MP-05 角色与 MP-06 方法版本
+
+报告“数据追溯”、历史 Markdown 和 `details.skill_versions` 均使用分析时保存的方法版本和文件摘要。已删除的方法也能追溯，缺失版本的旧分析不回填。
 
 - [角色配置](../src/agent/role_policy.py)约束已有多角色的模型、读工具和直接记忆范围，技术、情报、风险和决策阶段共享模型轮次预算。辅助阶段缺失会在风险提示中列出。沿用现有分歧复核逻辑，避免再增加独立角色。清空 `AGENT_ROLE_POLICY` 并重启可回到原路由。
 - [版本样例](../strategies/momentum_quality.yaml)沿用现有加载器。审核文件后按[方法版本说明](../docs/full-guide.md#追溯研究方法版本)部署，恢复旧文件并重启可回退。历史仍显示原来的版本和 SHA-256。
@@ -118,6 +120,8 @@ flowchart LR
 - `python -m pytest -q tests/test_magpie_artifact.py` 用临时 SQLite 与本地模拟进程检查脱敏、历史时点、版本、文件访问、工具默认参数、[本机地址和页面 ID](https://github.com/yetone/magpie/blob/35eb3cad7de8c6b129a6ecf333d9579f9de4b181/internal/gateway/artifacts_mcp.go#L91-L115)、共享状态异常和响应丢失。正式发布前应在获授权的测试实例核对浏览器访问权限和撤回。
 
 ### MP-08 用量和故障恢复
+
+问股每个回合由服务端生成独立的 `trace_id`。报告诊断、问股回复和最近调用可打开该任务的用量。停止问股时，已收到的费用回执仍可核对。已执行的操作不会因为断开连接而撤销。详见[用量与取消](../docs/full-guide.md#api-接口)。
 
 - [用量接口](../api/v1/endpoints/usage.py)按可选 `trace_id` 过滤。`llm_usage` 增加 6 个可空字段和 2 个索引，保存请求路由、回报的网关路由与模型、费用和回执摘要。无回执时不能证明是同一调用，缺失费用保持未知。升级前备份 SQLite，旧版本可忽略新增列。[统计口径和回退](../docs/full-guide.md#api-接口)
 - DSA 控制任务、工具执行预算和重放。跨来源回退时，主路由和备用路由各自按可用部署数限制尝试次数。最后一条路由可使用全部剩余时间。深研不会对每个子问题重复尝试已全部失败的路由。已经输出流式内容或提交有副作用的操作后不再自动重放。Magpie 侧仍需单独限制凭据、额度、并发和上游重试，服务器内建重试不会出现在 DSA 的请求计数中。

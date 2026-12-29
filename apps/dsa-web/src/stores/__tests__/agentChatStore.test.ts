@@ -378,6 +378,61 @@ describe('agentChatStore authoritative session owner', () => {
 });
 
 describe('agentChatStore.startStream', () => {
+  it('allows a gateway turn to stop only after the server advertises cancellation', async () => {
+    const stream = openStream();
+    const pending = useAgentChatStore.getState().startStream({ message: '分析600519', request_id: 'interrupt' });
+    expect(useAgentChatStore.getState().canStopStream).toBe(false);
+    stream.send('data: ' + JSON.stringify({ ...JSON.parse(accepted('interrupt').slice(6)), can_stop: true, trace_id: 'c'.repeat(32) }) + '\n');
+    await vi.waitFor(() => expect(useAgentChatStore.getState().canStopStream).toBe(true));
+    await useAgentChatStore.getState().stopStream();
+    stream.finish();
+    await pending;
+    expect(useAgentChatStore.getState().canStopStream).toBe(false);
+    expect(useAgentChatStore.getState().chatError).toBeNull();
+    expect(useAgentChatStore.getState().messages.map((m) => m.role)).toEqual(['user']);
+    expect(useAgentChatStore.getState().terminalStatus).toBe('stopped');
+    expect(useAgentChatStore.getState().terminalTraceId).toBe('c'.repeat(32));
+    useAgentChatStore.getState().startNewChat();
+    expect(useAgentChatStore.getState().terminalTraceId).toBeUndefined();
+  });
+
+  it.each([
+    ['a'.repeat(32), 2, 'a'.repeat(32)],
+    ['b'.repeat(32), 2, undefined],
+    ['a'.repeat(32), 0, undefined],
+  ])('links only a completed model turn to its own accepted trace (%s, %d)', async (trace, steps, expected) => {
+    const first = JSON.parse(accepted('turn').slice(6));
+    vi.mocked(agentApi.chatStream).mockResolvedValue(createStreamResponse([
+      'data: ' + JSON.stringify({ ...first, trace_id: 'a'.repeat(32) }),
+      'data: ' + JSON.stringify({ type: 'done', success: true, content: 'reply', trace_id: trace, total_steps: steps }),
+    ]));
+    await useAgentChatStore.getState().startStream({ message: '分析600519', request_id: 'turn' });
+    const messages = useAgentChatStore.getState().messages;
+    expect(messages[0].traceId).toBeUndefined();
+    expect(messages[1].traceId).toBe(expected);
+  });
+
+  it.each([
+    ['error', 'upstream', true],
+    ['done', 'provider_error', true],
+    ['done', 'timeout', true],
+    ['error', 'upstream', false],
+    ['done', 'timeout', false],
+  ] as const)('keeps a matching usage link on %s %s (matched %s)', async (type, errorCode, matched) => {
+    const trace = 'a'.repeat(32);
+    vi.mocked(agentApi.chatStream).mockResolvedValue(createStreamResponse([
+      'data: ' + JSON.stringify({ ...JSON.parse(accepted('failed').slice(6)), trace_id: trace }),
+      'data: ' + JSON.stringify({ type, success: false, message: 'failed', error_code: errorCode,
+        trace_id: matched ? trace : 'b'.repeat(32) }),
+    ]));
+    await useAgentChatStore.getState().startStream({ message: 'question', request_id: 'failed' });
+    const state = useAgentChatStore.getState();
+    expect(state.terminalTraceId).toBe(matched ? trace : undefined);
+    expect(state.messages.map((m) => m.role)).toEqual(['user']);
+    if (errorCode === 'timeout') expect(state.terminalStatus).toBe('timeout');
+    else expect(state.chatError).not.toBeNull();
+  });
+
   it('preserves the current request conflict before accepted without accepting a message or selection', async () => {
     useAgentChatStore.setState({ selectedSkillIds: ['risk'] });
     vi.mocked(agentApi.chatStream).mockResolvedValue(createStreamResponse([

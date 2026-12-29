@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { UiLanguageProvider } from '../../contexts/UiLanguageContext';
 import TokenUsagePage from '../TokenUsagePage';
 
@@ -84,10 +85,10 @@ function createDeferred<T>() {
   return { promise, resolve, reject };
 }
 
-function renderPage() {
+function renderPage(path = '/usage') {
   return render(
     <UiLanguageProvider>
-      <TokenUsagePage />
+      <MemoryRouter initialEntries={[path]}><TokenUsagePage /></MemoryRouter>
     </UiLanguageProvider>
   );
 }
@@ -100,6 +101,37 @@ beforeEach(() => {
 });
 
 describe('TokenUsagePage', () => {
+  it('opens the full task history from a receipt without showing stale totals and can clear the filter', async () => {
+    const traceId = 'a'.repeat(32);
+    const pending = createDeferred<{ data: typeof dashboardResponse }>();
+    get.mockResolvedValueOnce({ data: { ...dashboardResponse, recent_calls: [{
+      ...dashboardResponse.recent_calls[0], trace_id: traceId, gateway_route_id: '731',
+    }] } }).mockReturnValueOnce(pending.promise);
+    renderPage();
+    const link = await screen.findByRole('link', { name: '任务 aaaaaaaa' });
+    expect(link).toHaveAttribute('href', `/usage?trace_id=${traceId}`);
+    expect(screen.getByText('网关路由 #731')).toBeInTheDocument();
+    fireEvent.click(link);
+    await screen.findByText(`任务 ${traceId}`);
+    expect(screen.queryByText('400')).toBeNull();
+    expect(get).toHaveBeenLastCalledWith('/api/v1/usage/dashboard', {
+      params: { period: 'all', limit: 50, trace_id: traceId },
+    });
+    fireEvent.click(screen.getByRole('link', { name: '查看全部任务' }));
+    await screen.findByText('400');
+    expect(get).toHaveBeenLastCalledWith('/api/v1/usage/dashboard', { params: { period: 'month', limit: 50 } });
+    await act(async () => pending.resolve({ data: makeDashboardResponse({ total_tokens: 999 }) }));
+    expect(screen.queryByText('999')).toBeNull();
+  });
+
+  it.each(['invalid', '', 'a'.repeat(32) + '&trace_id=' + 'b'.repeat(32)])(
+    'does not fall back to unrelated totals for an invalid filter %s', (filter) => {
+      renderPage('/usage?trace_id=' + filter);
+      expect(screen.getByRole('alert')).toHaveTextContent('任务编号无效');
+      expect(get).not.toHaveBeenCalled();
+    },
+  );
+
   it('renders token summary, model breakdowns, and recent calls from the dashboard API shape', async () => {
     renderPage();
 

@@ -11,6 +11,7 @@ import {
 } from '../api/error';
 import { resolveActiveUiLanguage } from '../utils/format';
 import { generateUUID } from '../utils/uuid';
+import { isUsageTraceId } from '../utils/usageTrace';
 
 const STORAGE_KEY_SESSION = 'dsa_chat_session_id';
 
@@ -47,6 +48,7 @@ export interface Message {
   skillNames?: string[];
   skillName?: string;
   thinkingSteps?: ProgressStep[];
+  traceId?: string;
   backend?: string;
 }
 
@@ -58,16 +60,20 @@ export interface StreamMeta {
 
 export interface StreamAcceptedEvent extends ChatStateFields {
   type: 'accepted';
+  can_stop?: boolean;
+  trace_id?: string;
   backend: 'litellm';
   request_id: string;
   session_id: string;
   session_state?: { selected_skill_ids: string[] | null };
 }
 
-type StreamTerminalStatus = 'timeout' | null;
+type StreamTerminalStatus = 'timeout' | 'stopped' | null;
 
 type StreamFailureEvent = {
   type: string;
+  trace_id?: string;
+  total_steps?: number;
   success?: boolean;
   content?: string;
   error?: unknown;
@@ -136,6 +142,7 @@ interface AgentChatState {
   skillDraftRevision: number;
   skillDraftDirty: boolean;
   loading: boolean;
+  canStopStream: boolean;
   progressSteps: ProgressStep[];
   sessionId: string;
   sessions: ChatSessionItem[];
@@ -147,6 +154,7 @@ interface AgentChatState {
   abortController: AbortController | null;
   activeRequestId: string | null;
   terminalStatus: StreamTerminalStatus;
+  terminalTraceId?: string;
 }
 
 interface AgentChatActions {
@@ -173,8 +181,8 @@ const emptySessionState = {
   stateSource: null, skillDraftRevision: 0, skillDraftDirty: false,
 };
 const emptyStreamState = {
-  loading: false, progressSteps: [], abortController: null, activeRequestId: null,
-  terminalStatus: null,
+  loading: false, canStopStream: false, progressSteps: [], abortController: null, activeRequestId: null,
+  terminalStatus: null, terminalTraceId: undefined,
 };
 
 // null rejects the response. {} keeps the newer state but can still acknowledge
@@ -246,6 +254,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
   instanceBindingEpoch: 0,
   detailReadSequence: 0,
   loading: false,
+  canStopStream: false,
   progressSteps: [],
   sessionId: getInitialSessionId(),
   sessions: [],
@@ -341,6 +350,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
       abortController: ac,
       activeRequestId: requestId,
       terminalStatus: null,
+      terminalTraceId: undefined,
     });
 
     const isCurrentlyEnglish = () => resolveActiveUiLanguage() === 'en';
@@ -369,10 +379,12 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
 
     set({
       loading: true,
+      canStopStream: false,
       progressSteps: [],
       chatError: null,
     });
 
+    let traceId: string | undefined;
     try {
       const response = await agentApi.chatStream(
         { ...payload, session_id: streamSessionId, request_id: requestId,
@@ -426,8 +438,10 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
           }
           acceptedEvent = event as StreamAcceptedEvent;
           finalBackend = acceptedEvent.backend;
+          traceId = isUsageTraceId(acceptedEvent.trace_id) ? acceptedEvent.trace_id : undefined;
           set((s) => ({
             ...statePatch,
+            canStopStream: acceptedEvent!.can_stop === true,
             messages: [...s.messages, { ...userMessage, backend: acceptedEvent!.backend }],
             sessions: s.sessions.some((x) => x.session_id === streamSessionId)
               ? s.sessions
@@ -447,6 +461,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
         }
         if (event.type === 'error') {
           const failureEvent = event as unknown as StreamFailureEvent;
+          if (failureEvent.trace_id !== traceId) traceId = undefined;
           throw getStreamFailureError(
             failureEvent,
             { zh: '分析出错', en: 'Analysis error' },
@@ -458,6 +473,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
         if (event.type === 'done') {
           receivedDoneEvent = true;
           const doneEvent = event as unknown as StreamFailureEvent;
+          if (doneEvent.trace_id !== traceId) traceId = undefined;
           if (doneEvent.error_code === 'timeout') {
             set({ terminalStatus: 'timeout' });
             return;
@@ -472,6 +488,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
             );
           }
           finalContent = doneEvent.content ?? '';
+          if (doneEvent.total_steps === 0) traceId = undefined;
           return;
         }
 
@@ -542,6 +559,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
               skillName,
               thinkingSteps: [...currentProgressSteps],
               backend: finalBackend,
+              ...(traceId ? { traceId } : {}),
             },
           ],
         }));
@@ -562,8 +580,13 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
       }
     } finally {
       if (ownsStream()) {
+        const state = get();
+        const status = ac.signal.aborted && state.canStopStream ? 'stopped' : state.terminalStatus;
         set({
           loading: false,
+          canStopStream: false,
+          terminalStatus: status,
+          terminalTraceId: status || state.chatError ? traceId : undefined,
           progressSteps: [],
           abortController: null,
           activeRequestId: null,

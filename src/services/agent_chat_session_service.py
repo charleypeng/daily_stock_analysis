@@ -12,8 +12,16 @@ from src.agent.stock_scope import (
 )
 from src.agent.chat_object_decision import decide_chat_object, validate_chat_identity as _code_identity
 from src.data.stock_index_loader import get_chat_stock_lookup
+from src.llm.native_types import sanitize_error_message
 from src.services.stock_list_parser import IndexRegistry, _index_entry_from_row
 from src.storage import ChatSessionStateConflict, DatabaseManager
+
+
+def sanitize_chat_error(error: Any, config: Any) -> Optional[str]:
+    """Keep failures useful without returning or saving gateway credentials."""
+    if error is None:
+        return None
+    return sanitize_error_message(error, secrets=(getattr(config, "magpie_mcp_api_key", ""),))
 
 
 def _stock_lookup() -> tuple[IndexRegistry, dict]:
@@ -207,7 +215,7 @@ class AgentChatSessionService:
         from src.report_language import normalize_report_language
 
         section = build_analysis_memory_section(
-            active["stock_code"], db=self.db, config=config, magpie_only=True,
+            active["canonical_id"], db=self.db, config=config, magpie_only=True,
             report_language=normalize_report_language(turn.effective_context.get("report_language")),
         )
         return replace(turn, memory_section=section)

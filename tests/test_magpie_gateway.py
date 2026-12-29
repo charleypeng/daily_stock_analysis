@@ -73,8 +73,8 @@ def _reply(req, handler, *, tool=None, arguments=None, content="answer"):
     })
 
 
-def test_gateway_report_channel_test_and_streamed_chat_tool_roundtrip(channels, monkeypatch, tmp_path):
-    from api.app import create_app
+@pytest.fixture
+def sample_reads(monkeypatch):
     from src.agent import factory
 
     executions = []
@@ -85,6 +85,12 @@ def test_gateway_report_channel_test_and_streamed_chat_tool_roundtrip(channels, 
         policy=ToolPolicy.declared(read_only=True),
     ))
     monkeypatch.setattr(factory, "get_tool_registry", lambda *a, **kw: registry)
+    return executions
+
+
+def test_gateway_report_channel_test_and_streamed_chat_tool_roundtrip(channels, monkeypatch, tmp_path, sample_reads):
+    from api.app import create_app
+
     monkeypatch.setattr("api.middlewares.auth.is_auth_enabled", lambda: False)
 
     def gateway(req, handler):
@@ -112,7 +118,7 @@ def test_gateway_report_channel_test_and_streamed_chat_tool_roundtrip(channels, 
         assert events[-1]["type"] == "done" and events[-1]["success"], events
         assert events[-1]["content"] == "answer"
         assert [e["type"] for e in events if e["type"].startswith("tool_")] == ["tool_start", "tool_done"]
-        assert executions == [True]
+        assert sample_reads == [True]
         assert not direct.requests
         assert all(r["path"] == "/v1/chat/completions" for r in relay.requests)
         assert [r["body"]["model"] for r in relay.requests] == [
@@ -876,6 +882,92 @@ def test_deep_research_usage_and_budget_cover_all_model_rounds(channels, tmp_pat
         assert "private example" not in summary.text and "research-0" not in summary.text
 
 
+def test_chat_groups_model_rounds_by_server_turn_not_session_or_client_id(channels, tmp_path, monkeypatch, sample_reads):
+    def gateway(req, handler):
+        first = req["body"]["messages"][-1]["role"] == "user"
+        _usage_reply(req, handler, tool="read_sample" if first else None,
+                     headers={**_RECEIPT, "X-Request-Id": "first" if first else "second"})
+
+    with _LoopbackServer(gateway) as relay, _LoopbackServer(_reply) as direct:
+        channels(relay, direct)
+        client = _usage_client(tmp_path, monkeypatch)
+        payload = {"message": "分析600519", "session_id": "same-session", "skills": [],
+                   "request_id": "e" * 32, "context": {"trace_id": "c" * 32}}
+        reply = client.post("/api/v1/agent/chat", json=payload).json()
+        assert reply["success"]
+        stream = client.post("/api/v1/agent/chat/stream", json=payload)
+        events = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")]
+        assert events[0]["type"] == "accepted" and events[-1]["success"]
+        assert events[0]["can_stop"] is True
+        assert events[0]["trace_id"] == events[-1]["trace_id"]
+        assert events[-1]["request_id"] == payload["request_id"]
+        assert sample_reads == [True, True] and not direct.requests
+        traces = {reply["trace_id"], events[0]["trace_id"]}
+        assert len(traces) == 2 and traces.isdisjoint({"b" * 32, "c" * 32, "e" * 32})
+        for trace in traces:
+            data = client.get("/api/v1/usage/dashboard", params={"trace_id": trace, "period": "all"}).json()
+            assert data["total_calls"] == 2 and data["total_tokens"] == 66
+            assert data["reported_cost_usd"] == pytest.approx(0.026)
+            assert all(row["trace_id"] == trace and row["gateway_route_id"] == "731" for row in data["recent_calls"])
+
+
+async def _disconnect_while_busy(app, endpoint, payload, in_flight, release, spec="2.0"):
+    incoming = asyncio.Queue()
+    sent = []
+    scope = {
+        "type": "http", "method": "POST", "path": "/api/v1/agent/" + endpoint,
+        "scheme": "http", "http_version": "1.1", "query_string": b"",
+        "headers": [(b"content-type", b"application/json")], "asgi": {"spec_version": spec},
+    }
+
+    async def send(message):
+        sent.append(message)
+
+    await incoming.put({"type": "http.request", "body": json.dumps(payload).encode()})
+    task = asyncio.create_task(app(scope, incoming.get, send))
+    try:
+        assert await asyncio.to_thread(in_flight.wait, 5)
+        await incoming.put({"type": "http.disconnect"})
+        done, _ = await asyncio.wait([task], timeout=2)
+        assert task in done, "handler waited for the provider after the client disconnected"
+    finally:
+        release.set()
+        await task
+    return sent
+
+
+@pytest.mark.parametrize("endpoint, spec", [("chat", "2.0"), ("chat/stream", "2.0"), ("chat/stream", "2.4")])
+def test_chat_disconnect_retains_first_charge_but_stops_the_next_tool(
+    channels, tmp_path, monkeypatch, sample_reads, endpoint, spec,
+):
+    in_flight, release = threading.Event(), threading.Event()
+
+    def gateway(req, handler):
+        if len(relay.requests) > 1:
+            in_flight.set()
+            assert release.wait(8)
+        _usage_reply(req, handler, tool="read_sample",
+                     headers={**_RECEIPT, "X-Request-Id": f"step-{len(relay.requests)}"})
+
+    with _LoopbackServer(gateway) as relay, _LoopbackServer(_reply) as direct:
+        channels(relay, direct)
+        client = _usage_client(tmp_path, monkeypatch)
+        payload = {"session_id": "aborted-chat", "message": "分析600519", "skills": []}
+        sent = asyncio.run(_disconnect_while_busy(client.app, endpoint, payload, in_flight, release, spec))
+        assert len(relay.requests) == 2 and not direct.requests
+        assert sample_reads == [True]
+        history = client.get("/api/v1/agent/chat/sessions/aborted-chat").json()["messages"]
+        assert [m["role"] for m in history] == ["user"]
+        data = client.get("/api/v1/usage/dashboard").json()
+        assert data["total_calls"] == 1 and data["reported_cost_usd"] == 0.013
+        trace = data["recent_calls"][0]["trace_id"]
+        if endpoint == "chat":
+            assert sent[0]["status"] == 499
+        else:
+            bodies = b"".join(item.get("body", b"") for item in sent)
+            assert trace.encode() in bodies and b'"done"' not in bodies
+
+
 @pytest.mark.parametrize("completed", [0, 1])
 def test_research_http_disconnect_stops_with_only_received_usage(channels, tmp_path, monkeypatch, completed):
     """An ASGI disconnect does not automatically cancel a normal FastAPI handler."""
@@ -891,36 +983,13 @@ def test_research_http_disconnect_stops_with_only_received_usage(channels, tmp_p
         _usage_reply(req, handler, content='{"questions":["sample"]}',
                      headers={**_RECEIPT, "X-Request-Id": f"step-{len(relay.requests)}"})
 
-    async def disconnect(app):
-        incoming = asyncio.Queue()
-        sent = []
-        scope = {
-            "type": "http", "method": "POST", "path": "/api/v1/agent/research",
-            "scheme": "http", "http_version": "1.1", "query_string": b"",
-            "headers": [(b"content-type", b"application/json")],
-        }
-
-        async def send(message):
-            sent.append(message)
-
-        await incoming.put({"type": "http.request", "body": b'{"question":"sample"}'})
-        task = asyncio.create_task(app(scope, incoming.get, send))
-        try:
-            assert await asyncio.to_thread(in_flight.wait, 5)
-            await incoming.put({"type": "http.disconnect"})
-            done, _ = await asyncio.wait([task], timeout=2)
-            assert task in done, "handler waited for the provider after the client disconnected"
-        finally:
-            release.set()
-            await task
-        assert sent[0]["status"] == 499
-
     with _LoopbackServer(gateway) as relay, _LoopbackServer(_reply) as direct:
         channels(relay, direct)
         client = _usage_client(tmp_path, monkeypatch)
         # asyncio.run joins the executor. The transport cancels an unread
         # response, so only calls completed before disconnect have receipts.
-        asyncio.run(disconnect(client.app))
+        sent = asyncio.run(_disconnect_while_busy(client.app, "research", {"question": "sample"}, in_flight, release))
+        assert sent[0]["status"] == 499
         assert len(relay.requests) == completed + 1 and not direct.requests
         data = client.get("/api/v1/usage/dashboard").json()
         assert data["total_calls"] == completed and data["total_tokens"] == 33 * completed
@@ -1262,6 +1331,7 @@ def test_method_update_and_rollback_keep_local_history_and_magpie_source(channel
     from src.agent import factory
     from src.core.pipeline import StockAnalysisPipeline
     from src.enums import ReportType
+    from src.services.history_service import HistoryService
     from src.services.magpie_memory import report_item
 
     monkeypatch.setattr("src.core.pipeline.DataFetcherManager", SimpleNamespace)
@@ -1320,6 +1390,10 @@ def test_method_update_and_rollback_keep_local_history_and_magpie_source(channel
         for rid, revision in zip(ids, versions):
             record = client.get(f"/api/v1/history/{rid}").json()
             assert record["details"]["raw_result"]["skill_versions"] == [revision]
+            assert record["details"]["skill_versions"] == [revision]
+            markdown = HistoryService(pipeline.db).get_markdown_report(str(rid))
+            assert f"reviewed_example@{revision['version']}" in markdown and revision["sha256"] in markdown
+            assert str(tmp_path) not in markdown and "forged-from-model" not in markdown
         assert registry.list_names() == baseline and len(baseline) > 1
         method.unlink()
         assert factory.get_skill_manager(cfg).get("reviewed_example") is None

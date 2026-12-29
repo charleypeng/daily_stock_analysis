@@ -12,7 +12,9 @@ from src.agent.conversation import conversation_manager
 from src.agent.executor import AgentResult, PreparedAgentChat, prepare_agent_chat
 from src.agent.provider_trace import persist_provider_trace_turns
 from src.agent.stock_scope import StockScopeResolution
+from src.core.stock_execution_context import raise_if_stock_cancelled
 from src.report_language import format_chat_failure_message
+from src.services.agent_chat_session_service import sanitize_chat_error
 from src.storage import DatabaseManager
 
 if TYPE_CHECKING:
@@ -122,6 +124,7 @@ class AgentChatExecutor:
             **resolved_kwargs,
         )
         baseline_len = len(prepared.history_messages) + 2
+        raise_if_stock_cancelled()
         run_id = str(uuid.uuid4())
         accepted = None
         if resolved_turn is not None:
@@ -148,6 +151,7 @@ class AgentChatExecutor:
         progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> AgentResult:
         """Execute a previously accepted turn and persist its terminal result."""
+        raise_if_stock_cancelled()
         backend_result = self.backend.run(
             AgentRunRequest(
                 system_prompt=turn.prepared.system_prompt,
@@ -160,19 +164,23 @@ class AgentChatExecutor:
                 progress_callback=progress_callback,
             )
         )
+        # The runner already recorded any receipt received on this turn.
+        # A disconnected client must not get a late failure or reply in history.
+        raise_if_stock_cancelled()
         total_tokens = 0
         if isinstance(backend_result.usage, dict):
             total_tokens = int(backend_result.usage.get("total_tokens") or 0)
         result = AgentResult(
             success=backend_result.success,
-            content=backend_result.final_answer,
+            content=(backend_result.final_answer if backend_result.success
+                     else sanitize_chat_error(backend_result.final_answer, self.config) or ""),
             dashboard=None,
             tool_calls_log=backend_result.tool_calls_log,
             total_steps=backend_result.total_steps,
             total_tokens=total_tokens,
             provider=str(backend_result.diagnostics.get("provider") or backend_result.backend),
             model=backend_result.model,
-            error=backend_result.error_message,
+            error=sanitize_chat_error(backend_result.error_message, self.config),
             messages=backend_result.messages,
             backend=backend_result.backend,
             error_code=backend_result.error_code,

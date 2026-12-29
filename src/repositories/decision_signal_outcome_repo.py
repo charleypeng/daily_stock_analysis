@@ -217,6 +217,7 @@ class DecisionSignalOutcomeRepository:
         statuses: Optional[List[str]] = None,
         stock_codes: Optional[List[str]] = None,
         available_by: Optional[datetime] = None,
+        market: Optional[str] = None,
     ) -> List[OutcomeStatsRow]:
         conditions = [DecisionSignalOutcomeRecord.engine_version == engine_version]
         if available_by is not None:
@@ -234,6 +235,8 @@ class DecisionSignalOutcomeRepository:
             conditions.append(DecisionSignalRecord.status.in_(statuses))
         if stock_codes:
             conditions.append(DecisionSignalRecord.stock_code.in_(stock_codes))
+        if market:
+            conditions.append(DecisionSignalRecord.market == market)
         with self.db.get_session() as session:
             rows = session.execute(
                 select(

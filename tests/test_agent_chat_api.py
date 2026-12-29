@@ -61,7 +61,7 @@ def _result(*, backend: str = "litellm", success: bool = True, error_code=None):
     )
 
 
-def _executor(result=None) -> MagicMock:
+def _executor(result=None, *, config=None) -> MagicMock:
     # Preserve real context/history preparation and the acceptance transaction;
     # only the external execution endpoint is controlled here.
     from src.agent.agent_backend import AgentRunResult
@@ -76,7 +76,7 @@ def _executor(result=None) -> MagicMock:
         error_message=result.error, error_code=result.error_code, messages=[],
     )
     return MagicMock(wraps=AgentChatExecutor(
-        backend=backend, config=_litellm_config(), context_llm_adapter=None,
+        backend=backend, config=config or _litellm_config(), context_llm_adapter=None,
     ))
 
 
@@ -690,6 +690,36 @@ def test_litellm_stream_keeps_existing_execution_signature(tmp_path: Path) -> No
     assert events[0]["backend"] == "litellm"
     assert executor.prepare_turn.call_args.kwargs["context"]["report_language"] == "ko"
     assert "cancel_event" not in executor.execute_turn.call_args.kwargs
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("raises", [False, True])
+def test_chat_failures_redact_credentials_in_response_history_and_logs(tmp_path, caplog, stream, raises):
+    config = _litellm_config(magpie_mcp_api_key="synthetic-mcp-secret")
+    failure = "upstream failure synthetic-mcp-secret Authorization: Bearer sample-gateway-secret"
+    result = _result(success=False, error_code="gateway_error")
+    result.content = result.error = failure
+    executor = _executor(result, config=config)
+    if raises:
+        executor.execute_turn.side_effect = RuntimeError(failure)
+
+    with patch("api.middlewares.auth.is_auth_enabled", return_value=False), \
+         patch("api.v1.endpoints.agent.get_config", return_value=config), \
+         patch("api.v1.endpoints.agent._build_executor", return_value=executor):
+        client = TestClient(create_app(static_dir=tmp_path / "static"))
+        response = client.post(
+            "/api/v1/agent/chat/stream" if stream else "/api/v1/agent/chat",
+            json={"message": "question", "session_id": "redaction"},
+        )
+        history = client.get("/api/v1/agent/chat/sessions/redaction")
+    assert response.status_code == (500 if raises and not stream else 200)
+    assert "upstream failure" in response.text
+    assert history.status_code == 200
+    if not raises:
+        assert "upstream failure" in history.text
+    for value in (response.text, history.text, caplog.text):
+        assert "synthetic-mcp-secret" not in value
+        assert "sample-gateway-secret" not in value
 
 
 def test_litellm_non_streaming_error_keeps_legacy_detail(tmp_path: Path) -> None:

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Activity, CircleDollarSign, Clock3, Cpu, Database, Gauge, RefreshCw } from 'lucide-react';
 import { usageApi, type UsageDashboard, type UsageModelBreakdown, type UsagePeriod } from '../api/usage';
 import type { ParsedApiError } from '../api/error';
@@ -6,6 +7,7 @@ import { ApiErrorAlert, AppPage, Card, EmptyState, PageHeader, StatCard } from '
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import type { UiLanguage, UiTextKey, UiTextParams } from '../i18n/uiText';
 import { cn } from '../utils/cn';
+import { isUsageTraceId, usageTracePath } from '../utils/usageTrace';
 
 type Translate = (key: UiTextKey, params?: UiTextParams) => string;
 
@@ -115,8 +117,25 @@ const ModelUsageCard: React.FC<{ model: UsageModelBreakdown; language: UiLanguag
 };
 
 const TokenUsagePage: React.FC = () => {
+  const [params] = useSearchParams();
+  const { t } = useUiLanguage();
+  const ids = params.getAll('trace_id');
+  const traceId = ids[0];
+  if (ids.length && (ids.length !== 1 || !isUsageTraceId(traceId))) {
+    return (
+      <AppPage>
+        <p role="alert">{t('usage.invalidTask')}</p>
+        <Link to="/usage" className="text-sm underline">{t('usage.clearTask')}</Link>
+      </AppPage>
+    );
+  }
+  // Changing tasks must discard previous totals, even while the new request is pending.
+  return <UsageView key={traceId ?? 'all'} traceId={traceId} />;
+};
+
+const UsageView: React.FC<{ traceId?: string }> = ({ traceId }) => {
   const { language, t } = useUiLanguage();
-  const [period, setPeriod] = useState<UsagePeriod>('month');
+  const [period, setPeriod] = useState<UsagePeriod>(traceId ? 'all' : 'month');
   const [dashboard, setDashboard] = useState<UsageDashboard | null>(null);
   const [error, setError] = useState<ParsedApiError | null>(null);
   const [loading, setLoading] = useState(true);
@@ -128,7 +147,7 @@ const TokenUsagePage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await usageApi.getDashboard({ period, limit: 50 });
+      const data = await usageApi.getDashboard({ period, limit: 50, traceId });
       if (requestSeq !== requestSeqRef.current) {
         return;
       }
@@ -143,7 +162,7 @@ const TokenUsagePage: React.FC = () => {
         setLoading(false);
       }
     }
-  }, [period, t]);
+  }, [period, t, traceId]);
 
   useEffect(() => {
     void loadDashboard();
@@ -195,6 +214,12 @@ const TokenUsagePage: React.FC = () => {
           )}
         />
 
+        {traceId && (
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="break-all font-mono">{t('usage.task', { id: traceId })}</span>
+            <Link to="/usage" className="underline">{t('usage.clearTask')}</Link>
+          </div>
+        )}
         {error ? <ApiErrorAlert error={error} actionLabel={t('common.retry')} onAction={() => void loadDashboard()} /> : null}
 
         {loading && !dashboard ? (
@@ -294,7 +319,14 @@ const TokenUsagePage: React.FC = () => {
                       {dashboard.recentCalls.length ? dashboard.recentCalls.map((item) => (
                         <tr key={item.id} className="hover:bg-hover/60">
                           <td className="whitespace-nowrap px-4 py-3 text-secondary-text">{formatDateTime(item.calledAt, language)}</td>
-                          <td className="whitespace-nowrap px-4 py-3 text-foreground">{getCallTypeLabel(item.callType, t)}</td>
+                          <td className="whitespace-nowrap px-4 py-3 text-foreground">
+                            {getCallTypeLabel(item.callType, t)}
+                            {!traceId && isUsageTraceId(item.traceId) && (
+                              <Link className="block text-xs underline" title={item.traceId} to={usageTracePath(item.traceId)}>
+                                {t('usage.task', { id: item.traceId.slice(0, 8) })}
+                              </Link>
+                            )}
+                          </td>
                           <td className="min-w-56 px-4 py-3">
                             <div className="max-w-[18rem] truncate font-medium text-foreground">{item.model}</div>
                             {item.routeModel && item.routeModel !== item.model ? (
@@ -302,6 +334,9 @@ const TokenUsagePage: React.FC = () => {
                                 {t('usage.routeModel', { model: item.routeModel })}
                               </div>
                             ) : null}
+                            {item.gatewayRouteId && (
+                              <div className="text-xs text-secondary-text">{t('usage.gatewayRoute', { id: item.gatewayRouteId })}</div>
+                            )}
                             {item.stockCode ? <div className="text-xs text-secondary-text">{item.stockCode}</div> : null}
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-right text-secondary-text">{formatNumber(item.promptTokens, language)}</td>

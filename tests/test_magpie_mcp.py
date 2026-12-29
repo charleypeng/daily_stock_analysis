@@ -665,6 +665,16 @@ def test_search_and_fetch_check_all_publication_times_before_admitting_evidence(
     assert article.citation.published_at == fresh
 
 
+def test_ambiguous_numeric_headline_needs_an_explicit_exchange():
+    from src.services.news_citations import mentions_subject
+
+    assert not mentions_subject("005930 quarterly update", "sz005930")
+    assert not mentions_subject("005930.KS quarterly update", "sz005930")
+    assert mentions_subject("005930.SZ quarterly update", "sz005930")
+    assert mentions_subject("005930.KS quarterly update", "005930.KS")
+    assert mentions_subject("600519 quarterly update", "sh600519")
+
+
 def test_replay_fails_closed_for_unknown_dates_and_mismatched_or_tampered_source(scope):
     from src.services.news_citations import stored_news_citations
 

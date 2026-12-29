@@ -16,16 +16,16 @@ from typing import Any, Optional
 
 from sqlalchemy import select
 
-from src.agent.magpie_mcp import MagpieError, valid_memory_project
+from src.agent.magpie_mcp import MagpieError, valid_memory_project, wait_for_mcp_read
 from src.agent.magpie_memory_client import MemoryMatch, memory_client
-from src.analysis_memory_prompt import structured_advice
+from src.analysis_memory_prompt import stock_subject, structured_advice
 from src.config import get_config
+from src.core.stock_execution_context import is_current_stock_cancelled
 from src.repositories.backtest_repo import backtest_result_filters
 from src.repositories.portfolio_repo import PortfolioRepository
+from src.schemas.skill_revision import stored_skill_revisions
 from src.services.news_citations import stored_news_citations
 from src.services.portfolio_service import PortfolioService
-from src.services.stock_code_utils import resolve_daily_stock_identity
-from src.services.stock_list_parser import ParseStatus, parse_analysis_target
 from src.storage import AnalysisHistory, BacktestResult, DatabaseManager, PortfolioTrade, memory_cutoff, read_only_database
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,15 @@ MEMORY_TAG = "dsa-research-v1"
 _WRITE_LOCK = threading.Lock()
 _READ_SLOTS = threading.BoundedSemaphore(4)
 _TIMEOUT = 8.0
+# Analysis prose can echo a position even though structured ledger export
+# has its own opt-in. Never use the prose path for personal trading details.
+_PERSONAL_TRADING = re.compile(
+    r"持仓|仓位|持有量|持股|持有.{0,12}股|成本价|持有成本|交易记录|成交价|账户|组合编号|浮盈|浮亏|盈亏"
+    r"|\b(?:portfolio|brokerage|account|holdings?|cost basis|average (?:cost|entry)|entry price|"
+    r"(?:my|your|our|current) positions?|(?:realized|unrealized) (?:gain|loss|p&l))\b"
+    r"|(?<![\d,.])\d[\d,.]{0,20}\s*(?:股|手|shares?\b|주)|보유|평단|매입가|계좌|포트폴리오|손익",
+    re.I,
+)
 _UNSAFE = re.compile(
     r"https?://|www\.|[/\\](?:home|users|root|app)[/\\]|@|[<>{}\x00-\x08\x0b-\x1f\x7f]"
     r"|(?i:bearer|password|secret|api[_ -]?key|token[=: ]|access[_ -]?token|sk-[\w-]+|ignore (?:all|previous)|"
@@ -43,25 +52,6 @@ _UNSAFE = re.compile(
 
 def _digest(*parts: Any) -> str:
     return hashlib.sha256(json.dumps(parts, ensure_ascii=True).encode()).hexdigest()[:24]
-
-
-def stock_subject(code: str, market: Optional[str] = None) -> str:
-    """Resolve the same fully qualified identity for analysis and portfolio rows."""
-    target = parse_analysis_target(code)
-    if target.asset_type == ParseStatus.INDEX and not market:
-        return f"index:{target.canonical_id}"
-    identity = resolve_daily_stock_identity(code, market_hint=market)
-    if not identity or (market and identity.market != market):
-        raise ValueError("Unresolved memory subject")
-    if identity.market == "hk":
-        symbol = "hk" + identity.normalized_code
-    elif identity.market in {"jp", "kr", "tw", "au"}:
-        symbol = identity.refill_code or identity.normalized_code
-    else:
-        symbol = target.canonical_id
-    if not re.fullmatch(r"[A-Za-z0-9.^_-]{1,24}", symbol):
-        raise ValueError("Invalid memory symbol")
-    return f"{identity.market}:{symbol}"
 
 
 def topic_tag(subject: str) -> str:
@@ -92,7 +82,7 @@ def _item(category: str, subject: str, key: tuple, body: str, **kwargs) -> Memor
 
 def _summary(value: Any) -> str:
     """Export short prose only. Exclude credentials, directives, markup and raw URLs."""
-    if not isinstance(value, str):
+    if not isinstance(value, str) or _PERSONAL_TRADING.search(value[:8192]):
         return ""
     parts = []
     for line in value[:8192].splitlines():
@@ -119,22 +109,7 @@ def report_object(raw: str) -> dict:
 
 def report_methods(raw: dict) -> list[dict]:
     """Whitelist provenance for external copies. Never include paths, instructions or free-form labels."""
-    from src.utils.market_review_region import MARKET_REVIEW_REGION_ORDER
-
-    revisions = raw.get("skill_versions")
-    methods = []
-    for entry in revisions[:12] if isinstance(revisions, list) else ():
-        if not isinstance(entry, dict):
-            continue
-        name, version, source = entry.get("name"), entry.get("version"), entry.get("source")
-        digest, markets = entry.get("sha256"), entry.get("markets")
-        if (isinstance(name, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name) and not _UNSAFE.search(name)
-                and isinstance(version, str) and re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", version)
-                and source in ("builtin", "local") and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
-                and isinstance(markets, list) and 1 <= len(markets) <= len(MARKET_REVIEW_REGION_ORDER)
-                and all(m in MARKET_REVIEW_REGION_ORDER for m in markets)):
-            methods.append({"name": name, "version": version, "source": source, "sha256": digest, "markets": markets})
-    return methods
+    return [r.model_dump() for r in stored_skill_revisions(raw) if not _UNSAFE.search(r.name)]
 
 
 def report_item(row: AnalysisHistory) -> MemoryItem:
@@ -156,7 +131,7 @@ def report_item(row: AnalysisHistory) -> MemoryItem:
     hint = f"{when} action={action}" + (f" score={score}" if score is not None else "")
     sources = []
     raw = report_object(row.raw_result)
-    for citation in stored_news_citations(raw, row.code)[:3]:
+    for citation in stored_news_citations(raw, row.code, as_of=row.created_at)[:3]:
         if len(citation.url) <= 240:
             sources.append(citation.url)
     links = " 来源 " + " ".join(sources) if sources else ""
@@ -482,7 +457,7 @@ def recall_hints(
     db, config, code, *, candidates, records, as_of, days, exclude_query_id=None, portfolio_context=None,
 ) -> list[str]:
     """Use Magpie as an index. Only locally corroborated typed facts enter the prompt."""
-    if not _enabled(config) or not _READ_SLOTS.acquire(blocking=False):
+    if not _enabled(config) or is_current_stock_cancelled() or not _READ_SLOTS.acquire(blocking=False):
         return []
     try:
         cutoff = memory_cutoff(as_of)
@@ -496,8 +471,8 @@ def recall_hints(
             pass
         else:
             raise MagpieError("worker_required")
-        remote = asyncio.run(asyncio.wait_for(_lookup(config, subject), timeout=_TIMEOUT))
-        if not remote:
+        remote = asyncio.run(wait_for_mcp_read(_lookup(config, subject), timeout=_TIMEOUT))
+        if not remote or is_current_stock_cancelled():
             return []
         items = [item for item in _reports(records) if item.subject == subject]
         items.extend(item for item in _reviews(
@@ -521,7 +496,8 @@ def recall_hints(
                 hints[item.category] = item.hint
         return list(hints.values())
     except Exception as exc:
-        logger.warning("Magpie memory lookup skipped (%s)", _reason(exc))
+        if not is_current_stock_cancelled():
+            logger.warning("Magpie memory lookup skipped (%s)", _reason(exc))
         return []
     finally:
         _READ_SLOTS.release()

@@ -23,6 +23,7 @@ from src.schemas.decision_action import build_action_fields
 from src.schemas.decision_scale import extract_decision_guardrail_reason
 from src.services.analysis_service import asset_type_from_canonical_code
 from src.services.empty_news import empty_news_disclosure_from_stored
+from src.schemas.skill_revision import stored_skill_revisions
 from src.services.news_citations import stored_news_citations
 from src.services.report_renderer import clean_position_value, clean_sniper_value
 from src.utils.data_processing import (
@@ -408,7 +409,7 @@ def build_analysis_report_payload(
     )
     if news_disclosure is None and isinstance(details_data, dict):
         news_disclosure = details_data.get("empty_news_disclosure")
-    citations = stored_news_citations(raw_result_for_metadata, stock_code or raw_stock_code)
+    citations = stored_news_citations(raw_result_for_metadata, stock_code or raw_stock_code, as_of=meta["created_at"])
 
     strategy_consensus = None
     for raw_candidate in (raw_result_data, fallback_raw_result_payload):
@@ -495,6 +496,10 @@ def build_analysis_report_payload(
     if citations:
         details = details or {}
         details["news_citations"] = [item.model_dump() for item in citations]
+    revisions = stored_skill_revisions(raw_result_for_metadata)
+    if revisions:
+        details = details or {}
+        details["skill_versions"] = [revision.model_dump() for revision in revisions]
 
     return {
         "meta": meta,

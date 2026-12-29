@@ -743,6 +743,7 @@ def get_history_detail(
             news_content=result.get("news_content"),
             news_citations=stored_news_citations(
                 raw_result, result.get("storage_stock_code") or result.get("stock_code"),
+                as_of=result.get("created_at"),
             ) or None,
             empty_news_disclosure=result.get("empty_news_disclosure"),
             raw_result=sanitize_candlestick_payload(result.get("raw_result")),

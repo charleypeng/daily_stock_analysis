@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from src.analysis_memory_prompt import current_memory_window, structured_advice
+from src.analysis_memory_prompt import current_memory_window, memory_history_candidates, structured_advice
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +148,8 @@ class AgentMemory:
             db = get_db()
             as_of, query_id = current_memory_window()
             records = db.get_analysis_history(
-                code=stock_code, limit=limit, as_of=as_of or datetime.now(timezone.utc), exclude_query_id=query_id,
+                code=memory_history_candidates(stock_code), limit=limit,
+                as_of=as_of or datetime.now(timezone.utc), exclude_query_id=query_id,
             )
             entries = []
             for r in records:

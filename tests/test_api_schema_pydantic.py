@@ -290,18 +290,25 @@ def test_magpie_response_fields_match_published_api_spec() -> None:
     spec_path = Path(__file__).resolve().parents[1] / "docs" / "architecture" / "api_spec.json"
     published = json.loads(spec_path.read_text(encoding="utf-8"))
     runtime = create_app().openapi()
-    for path in ("/api/v1/usage/summary", "/api/v1/usage/dashboard", "/api/v1/agent/skills", "/api/v1/agent/research"):
+    for path in (
+        "/api/v1/usage/summary", "/api/v1/usage/dashboard", "/api/v1/agent/skills",
+        "/api/v1/agent/research", "/api/v1/agent/chat", "/api/v1/agent/chat/stream",
+    ):
         assert published["paths"][path] == runtime["paths"][path]
     schemas = published["components"]["schemas"]
     models = runtime["components"]["schemas"]
     for name in (
-        "ModelBreakdown", "NewsCitation", "ResearchResponse", "SkillInfo", "SkillsResponse",
+        "ActiveStockContextResponse", "ChatRequest", "ChatResponse", "SessionStateResponse",
+        "ModelBreakdown", "NewsCitation", "ResearchResponse", "SkillInfo", "SkillsResponse", "SkillRevision",
         "UsageCallRecord", "UsageDashboardResponse", "UsageSummaryResponse",
     ):
         assert schemas[name] == models[name]
     # The published AnalysisReport inlines its details object.
     details = schemas["AnalysisReport"]["properties"]["details"]
-    assert details["properties"]["news_citations"] == models["ReportDetails"]["properties"]["news_citations"]
+    for field in ("news_citations", "skill_versions"):
+        assert details["properties"][field] == models["ReportDetails"]["properties"][field]
+    stream = runtime["paths"]["/api/v1/agent/chat/stream"]["post"]["responses"]["200"]
+    assert list(stream["content"]) == ["text/event-stream"]
 
 
 def test_v1_prefix_is_applied_at_app_mount_level() -> None:

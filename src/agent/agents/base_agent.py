@@ -29,7 +29,7 @@ from src.agent.protocols import (
 from src.agent.runner import RunLoopResult, run_agent_loop
 from src.agent.role_policy import CallBudget, RoleRule, role_context
 from src.agent.skills.defaults import extract_skill_id
-from src.agent.stock_scope import sanitize_portfolio_context_for_llm
+from src.agent.stock_scope import StockScope, sanitize_portfolio_context_for_llm
 from src.agent.tools.registry import ToolRegistry
 from src.market_phase_prompt import format_market_phase_prompt_section
 from src.market_structure_prompt import format_market_structure_prompt_section
@@ -489,14 +489,27 @@ class BaseAgent(ABC):
                 logger.warning("[%s] requested tool '%s' not found in registry", self.agent_name, name)
         return filtered
 
+    @staticmethod
+    def _memory_stock_code(ctx: AgentContext) -> str:
+        """Keep the exchange selected by the server when a display code is ambiguous."""
+        scope = ctx.meta.get("stock_scope")
+        if isinstance(scope, StockScope) and scope.strict:
+            if scope.mode == "compare" or len(scope.identities) != 1 or scope.expected_stock_code != ctx.stock_code:
+                return ""
+            return scope.identities[0].canonical_id
+        return ctx.stock_code
+
     def _build_memory_context(self, ctx: AgentContext) -> str:
         """Summarise recent analysis history for prompt injection."""
         if (self.role_rule and not self.role_rule.memory) or not self.memory.enabled or not ctx.stock_code:
             return ""
 
+        code = self._memory_stock_code(ctx)
+        if not code:
+            return ""
         has_structured_memory = bool(str(ctx.meta.get("analysis_memory_section") or "").strip())
-        entries = [] if has_structured_memory else self.memory.get_stock_history(ctx.stock_code, limit=3)
-        review = self.memory.get_decision_signal_review(ctx.stock_code)
+        entries = [] if has_structured_memory else self.memory.get_stock_history(code, limit=3)
+        review = self.memory.get_decision_signal_review(code)
         if not entries and review is None:
             return ""
 
@@ -535,10 +548,13 @@ class BaseAgent(ABC):
         if (self.role_rule and not self.role_rule.memory) or not self.memory.enabled:
             return
 
+        code = self._memory_stock_code(ctx)
+        if not code and ctx.meta.get("stock_scope"):
+            return
         skill_id = extract_skill_id(self.agent_name)
         calibration = self.memory.get_calibration(
             agent_name=self.agent_name,
-            stock_code=ctx.stock_code or None,
+            stock_code=code or None,
             skill_id=skill_id,
         )
         if not calibration.calibrated:

@@ -1369,7 +1369,7 @@ def get_analysis_status(task_id: str) -> TaskStatus:
                 raw_result,
                 context_snapshot,
             )
-            citations = stored_news_citations(raw_result, record.code)
+            citations = stored_news_citations(raw_result, record.code, as_of=record.created_at)
             details = None
             if has_baseline_details:
                 details = ReportDetails(

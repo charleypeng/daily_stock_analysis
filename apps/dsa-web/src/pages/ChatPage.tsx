@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
@@ -25,6 +25,7 @@ import {
   sanitizeFollowUpStockName,
 } from '../utils/chatFollowUp';
 import { isNearBottom } from '../utils/chatScroll';
+import { isUsageTraceId, usageTracePath } from '../utils/usageTrace';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { getReportText } from '../utils/reportLanguage';
 import {
@@ -256,18 +257,21 @@ const ChatPage: React.FC = () => {
     activeStockContext,
     stateContract,
     loading,
+    canStopStream,
     progressSteps,
     sessionId,
     sessions,
     sessionsLoading,
     chatError,
     terminalStatus,
+    terminalTraceId,
     setSelectedSkillIds,
     loadSessions,
     loadInitialSession,
     switchSession,
     refreshSession,
     startStream,
+    stopStream,
     clearCompletionBadge,
   } = useAgentChatStore();
   const selectedSkillIds = sessionSelectedSkillIds ?? defaultSkillIds;
@@ -1342,6 +1346,11 @@ const ChatPage: React.FC = () => {
                             {msg.content}
                           </Markdown>
                         </div>
+                        {isUsageTraceId(msg.traceId) && (
+                          <Link to={usageTracePath(msg.traceId)} className="mt-2 inline-block text-xs text-secondary-text hover:underline">
+                            {t('usage.viewTask')}
+                          </Link>
+                        )}
                       </div>
                       );
                     })() : (
@@ -1436,11 +1445,14 @@ const ChatPage: React.FC = () => {
                   {t('chat.refreshSession')}
                 </Button>
               )}
-              {terminalStatus === 'timeout' ? (
+              {terminalStatus && (
                 <div role="status" className="rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-sm">
-                  {t('chat.analysisTimedOut')}
+                  {t(terminalStatus === 'stopped' ? 'chat.analysisStopped' : 'chat.analysisTimedOut')}
                 </div>
-              ) : null}
+              )}
+              {(chatError || terminalStatus) && isUsageTraceId(terminalTraceId) && (
+                <Link to={usageTracePath(terminalTraceId)} className="block text-sm underline">{t('usage.viewTask')}</Link>
+              )}
               {agentUnavailableError ? (
                 <div className="space-y-2">
                   <ApiErrorAlert
@@ -1643,6 +1655,11 @@ const ChatPage: React.FC = () => {
                     t.style.height = `${Math.min(t.scrollHeight, 200)}px`;
                   }}
                 />
+                {loading && canStopStream ? (
+                  <Button variant="danger-subtle" onClick={() => void stopStream()} className="shrink-0">
+                    {t('chat.stopAnalysis')}
+                  </Button>
+                ) : (
                   <Button
                     variant="primary"
                     onClick={() => handleSend()}
@@ -1652,7 +1669,7 @@ const ChatPage: React.FC = () => {
                   >
                     {t('chat.send')}
                   </Button>
-
+                )}
               </div>
             </div>
           </div>

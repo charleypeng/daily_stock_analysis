@@ -3,6 +3,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReportDetails } from '../ReportDetails';
 
 describe('ReportDetails', () => {
+  it('shows only the saved method versions and clears them when an older report is opened', () => {
+    const versions = [
+      { name: 'reviewed_method', version: '1.0.0', source: 'local' as const, markets: ['cn', 'hk'], sha256: 'a'.repeat(64) },
+      { name: 'example', version: '2.1.0', source: 'builtin' as const, markets: ['us'], sha256: 'b'.repeat(64) },
+    ];
+    const { rerender } = render(<ReportDetails details={{ skillVersions: versions }} language="en" />);
+    fireEvent.click(screen.getByText('Research methods (2)'));
+    expect(screen.getByText('reviewed_method@1.0.0')).toBeVisible();
+    expect(screen.getByText('CN, HK')).toBeVisible();
+    expect(screen.getByText('Local')).toBeVisible();
+    expect(screen.getByText('Built-in')).toBeVisible();
+    expect(screen.getByText('SHA-256 ' + versions[0].sha256)).toBeVisible();
+    rerender(<ReportDetails recordId={1} details={{ rawResult: {} }} language="en" />);
+    expect(screen.queryByText(/Research methods|reviewed_method/)).toBeNull();
+  });
+
   const writeTextMock = vi.fn().mockResolvedValue(undefined);
   let originalClipboard: Navigator['clipboard'] | undefined;
   let originalExecCommand: PropertyDescriptor | undefined;

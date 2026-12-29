@@ -93,7 +93,8 @@ export const ReportDetails: React.FC<ReportDetailsProps> = ({
     clearPanelResetTimers(copyResetTimerRef.current);
   }, [contentKey]);
 
-  if (!details?.rawResult && !details?.contextSnapshot && !recordId) {
+  const revisions = details?.skillVersions;
+  if (!details?.rawResult && !details?.contextSnapshot && !revisions?.length && !recordId) {
     return null;
   }
 
@@ -195,6 +196,25 @@ export const ReportDetails: React.FC<ReportDetailsProps> = ({
 
       {/* 折叠区域 */}
       <div className="space-y-2">
+        {revisions && revisions.length > 0 && (
+          <details key={recordId} className="home-surface-button rounded-lg p-2.5 text-xs">
+            <summary className="cursor-pointer text-foreground">
+              {text.methodVersions} ({revisions.length})
+            </summary>
+            <ul className="mt-2 space-y-2">
+              {revisions.map((revision) => (
+                <li key={revision.name + revision.sha256} className="space-y-1 break-all">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code>{revision.name}@{revision.version}</code>
+                    <span>{revision.source === 'builtin' ? text.builtinMethod : text.localMethod}</span>
+                    <span>{revision.markets.join(', ').toUpperCase()}</span>
+                  </div>
+                  <code className="block select-all text-muted-text">SHA-256 {revision.sha256}</code>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {/* 原始分析结果 */}
         {details?.rawResult && (
           <div>

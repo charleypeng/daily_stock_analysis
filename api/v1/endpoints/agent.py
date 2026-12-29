@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import uuid
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -16,9 +17,14 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from api.deps import get_agent_chat_session_service
 from api.v1.schemas.system_config import AgentBackendStatusResponse
 from src.config import get_config
-from src.core.stock_execution_context import StockCancellationToken, set_current_stock_cancellation
-from src.services.agent_chat_session_service import AgentChatSessionService
+from src.core.stock_execution_context import (
+    StockCancellationToken, raise_if_stock_cancelled, set_current_stock_cancellation,
+)
+from src.services.agent_chat_session_service import AgentChatSessionService, sanitize_chat_error
 from src.services.agent_model_service import list_agent_model_deployments
+from src.services.run_diagnostics import (
+    activate_run_diagnostic_context, build_trace_id, reset_run_diagnostic_context,
+)
 from src.storage import ChatSessionStateConflict
 
 # Tool name -> Chinese display name mapping
@@ -96,6 +102,9 @@ class ChatResponse(BaseModel):
     success: bool
     content: str
     session_id: str
+    trace_id: Optional[str] = Field(
+        default=None, pattern="^[a-f0-9]{32}$", description="Server-generated usage trace for this turn",
+    )
     error: Optional[str] = None
     active_stock_context: Optional[ActiveStockContextResponse]
     session_state_version: int
@@ -123,6 +132,7 @@ def _prepare_chat_request(request, config, session_id, session_service):
         context=_build_agent_chat_context(request, config, None),
         expected_generation=request.session_generation,
     )
+    raise_if_stock_cancelled()
     if resolved.clarification is not None:
         accepted = session_service.commit_user_turn(resolved)
         return None, None, accepted, resolved.clarification
@@ -138,6 +148,7 @@ def _prepare_chat_request(request, config, session_id, session_service):
 def _clarification_result(session_service, accepted, content, backend_id):
     from src.agent.executor import AgentResult
 
+    raise_if_stock_cancelled()
     session_service.db.save_conversation_message(
         accepted["session_id"], "assistant", content, accepted_turn=accepted,
     )
@@ -279,41 +290,60 @@ async def get_strategies():
         default_strategy_id=payload.default_skill_id,
     )
 
+
+def _run_agent_worker(operation, cancellation: StockCancellationToken, trace_id: Optional[str] = None):
+    """Bind one worker only, including when a stream resumes in a different task."""
+    previous = set_current_stock_cancellation(cancellation)
+    diagnostic = None
+    try:
+        raise_if_stock_cancelled()
+        if trace_id:
+            diagnostic = activate_run_diagnostic_context(trace_id=trace_id, scope="chat")
+        return operation()
+    finally:
+        reset_run_diagnostic_context(diagnostic)
+        set_current_stock_cancellation(previous)
+
+
 @router.post("/chat", response_model=ChatResponse)
 async def agent_chat(
     request: ChatRequest,
     session_service: AgentChatSessionService = Depends(get_agent_chat_session_service),
+    http_request: Request = None,
 ):
     """Chat with the AI Agent without progress events."""
     config = get_config()
     backend_id = _select_agent_chat_backend(config)
 
     session_id = request.session_id or str(uuid.uuid4())
-    
-    try:
-        executor, turn, accepted, clarification = await asyncio.to_thread(
-            _prepare_chat_request, request, config, session_id, session_service,
-        )
+    trace_id = build_trace_id()
+
+    def respond():
+        executor, turn, accepted, clarification = _prepare_chat_request(request, config, session_id, session_service)
+        raise_if_stock_cancelled()
         if clarification is not None:
-            result = await asyncio.to_thread(_clarification_result, session_service, accepted, clarification, backend_id)
+            result = _clarification_result(session_service, accepted, clarification, backend_id)
         else:
-            result = await asyncio.to_thread(executor.execute_turn, turn)
+            result = executor.execute_turn(turn)
 
         return ChatResponse(
             success=result.success,
             content=result.content,
             session_id=session_id,
+            trace_id=trace_id,
             error=result.error,
             **_accepted_state_payload(accepted),
         )
+
+    try:
+        return await _run_agent_request(respond, http_request, trace_id=trace_id)
     except ChatSessionStateConflict as exc:
         raise HTTPException(status_code=409, detail={"error": exc.code, "message": str(exc)}) from exc
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Agent chat API failed: {e}")
-        logger.exception("Agent chat error details:")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Agent chat API failed (%s)", type(e).__name__)
+        raise HTTPException(status_code=500, detail=sanitize_chat_error(e, config)) from None
 
 
 class SessionItem(BaseModel):
@@ -467,11 +497,17 @@ async def _run_research_in_background(
     http_request: Optional[Request] = None,
 ):
     """Run deep research off the event loop with an internal overall timeout."""
+    return await _run_agent_request(
+        partial(agent.research, question, context, timeout_seconds=timeout), http_request,
+    )
+
+
+async def _run_agent_request(operation, http_request: Optional[Request], *, trace_id: Optional[str] = None):
+    """Run a non-streaming POST and stop the worker on disconnect."""
     # asyncio.to_thread copies the context but cannot stop its thread when
     # the awaiting request is cancelled. Stop before the next model or tool.
     cancellation = StockCancellationToken()
-    previous = set_current_stock_cancellation(cancellation)
-    worker = asyncio.create_task(asyncio.to_thread(agent.research, question, context, timeout_seconds=timeout))
+    worker = asyncio.create_task(asyncio.to_thread(_run_agent_worker, operation, cancellation, trace_id))
     # FastAPI has already consumed the complete JSON body. A normal POST,
     # unlike a streaming response, does not monitor the next ASGI event.
     disconnect = asyncio.create_task(http_request.receive()) if http_request is not None else None
@@ -482,7 +518,6 @@ async def _run_research_in_background(
                 raise HTTPException(status_code=499, detail="Client disconnected")
         return await worker
     finally:
-        set_current_stock_cancellation(previous)
         if disconnect is not None:
             disconnect.cancel()
         if not worker.done() or worker.cancelled():
@@ -576,14 +611,22 @@ async def agent_research(request: ResearchRequest, http_request: Request = None)
         raise HTTPException(status_code=500, detail="Deep research failed") from None
 
 
-@router.post("/chat/stream")
+@router.post(
+    "/chat/stream",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
+)
 async def agent_chat_stream(
     request: ChatRequest,
     session_service: AgentChatSessionService = Depends(get_agent_chat_session_service),
+    http_request: Request = None,
 ):
     """
     Chat with the AI Agent, streaming progress via SSE.
-    Each SSE event is a JSON object with a 'type' field:
+    Each SSE event is a JSON object with a 'type' field.
+    The accepted and terminal events share a server-generated trace_id for usage.
+    Close the connection to stop further work when can_stop is true.
+      - accepted: user turn saved, includes request_id, session state and can_stop
       - thinking: AI is deciding next action
       - stage_start: an agent or orchestrator stage has begun
       - stage_done: an agent or orchestrator stage finished
@@ -603,13 +646,19 @@ async def agent_chat_stream(
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
     request_id = request.request_id or str(uuid.uuid4())
+    trace_id = build_trace_id()
+    cancellation = StockCancellationToken()
+
+    def publish(event: dict):
+        if not cancellation.is_cancelled() and not loop.is_closed():
+            loop.call_soon_threadsafe(queue.put_nowait, event)
 
     def progress_callback(event: dict):
         # Enrich tool events with display names
         if event.get("type") in ("tool_start", "tool_done"):
             tool = event.get("tool", "")
             event["display_name"] = TOOL_DISPLAY_NAMES.get(tool, tool)
-        asyncio.run_coroutine_threadsafe(queue.put(event), loop)
+        publish(event)
 
     def run_sync(executor, turn):
         try:
@@ -626,46 +675,74 @@ async def agent_chat_stream(
                 "backend": getattr(result, "backend", "") or backend_id,
                 "error_code": getattr(result, "error_code", None),
                 "request_id": request_id,
+                "trace_id": trace_id,
             })
-            asyncio.run_coroutine_threadsafe(queue.put(event), loop)
+            publish(event)
         except Exception as exc:
-            logger.error("Agent stream error: %s", exc)
+            if cancellation.is_cancelled():
+                return
+            logger.error("Agent stream error (%s)", type(exc).__name__)
             event = {
                 "type": "error",
-                "message": str(exc),
+                "message": sanitize_chat_error(exc, config),
                 "error_code": getattr(exc, "code", "unknown_backend_error"),
                 "backend": backend_id,
                 "request_id": request_id,
+                "trace_id": trace_id,
                 "session_id": session_id,
             }
-            asyncio.run_coroutine_threadsafe(queue.put(event), loop)
+            publish(event)
+
+    async def watch_disconnect():
+        # ASGI 2.4 streaming responses rely on send() raising once disconnected.
+        # During a long model turn there may be no send until after tool dispatch.
+        while True:
+            if (await http_request.receive())["type"] == "http.disconnect":
+                cancellation.request_cancel()
+                queue.put_nowait(None)
+                return
 
     async def event_generator():
         fut = None
+        disconnect = None
+        finished = False
+        if http_request is not None:
+            spec = http_request.scope.get("asgi", {}).get("spec_version", "2.0")
+            # Older ASGI versions already have a StreamingResponse receive loop.
+            if tuple(map(int, spec.split("."))) >= (2, 4):
+                disconnect = asyncio.create_task(watch_disconnect())
         try:
             try:
                 executor, turn, accepted, clarification = await asyncio.to_thread(
-                    _prepare_chat_request, request, config, session_id, session_service,
+                    _run_agent_worker, partial(_prepare_chat_request, request, config, session_id, session_service),
+                    cancellation, trace_id,
                 )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.error("Agent request preparation failed: %s", exc, exc_info=True)
+                if cancellation.is_cancelled():
+                    return
+                logger.error("Agent request preparation failed (%s)", type(exc).__name__)
                 event = {
                     "type": "error",
                     "message": str(exc) if isinstance(exc, ChatSessionStateConflict) else "Agent request was not accepted",
                     "error_code": exc.code if isinstance(exc, ChatSessionStateConflict) else "request_not_accepted",
                     "backend": backend_id,
                     "request_id": request_id,
+                    "trace_id": trace_id,
                     "session_id": session_id,
                 }
                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
                 return
 
+            if cancellation.is_cancelled():
+                return
             accepted_event = {
                 "type": "accepted",
+                "can_stop": clarification is None,
                 "backend": backend_id,
                 "request_id": request_id,
+                "trace_id": trace_id,
                 "session_id": session_id,
                 **_accepted_state_payload(accepted),
             }
@@ -673,35 +750,47 @@ async def agent_chat_stream(
 
             # Backend execution starts only after the accepted event has been
             # yielded, so Web state and server persistence share one commit point.
+            if cancellation.is_cancelled():
+                return
             if clarification is not None:
-                result = await asyncio.to_thread(_clarification_result, session_service, accepted, clarification, backend_id)
+                result = await asyncio.to_thread(
+                    _run_agent_worker, partial(_clarification_result, session_service, accepted, clarification, backend_id),
+                    cancellation, trace_id,
+                )
                 event = {"type": "done", "success": result.success, "content": result.content,
                          "error": None, "total_steps": 0, "session_id": session_id,
-                         "backend": backend_id, "request_id": request_id, "error_code": None}
+                         "backend": backend_id, "request_id": request_id, "trace_id": trace_id, "error_code": None}
+                finished = True
                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
                 return
-            fut = loop.run_in_executor(None, run_sync, executor, turn)
+            fut = loop.run_in_executor(None, _run_agent_worker, partial(run_sync, executor, turn), cancellation, trace_id)
             while True:
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=300.0)
                 except asyncio.TimeoutError:
-                    event = {"type": "error", "message": "分析超时"}
+                    cancellation.request_cancel()
+                    event = {"type": "error", "message": "分析超时", "error_code": "timeout",
+                             "request_id": request_id, "session_id": session_id, "trace_id": trace_id}
                     yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
                     break
+                if event is None or cancellation.is_cancelled():
+                    break
+                finished = event.get("type") in ("done", "error")
                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
-                if event.get("type") in ("done", "error"):
+                if finished:
                     break
         finally:
-            try:
+            if disconnect is not None:
+                disconnect.cancel()
+            if not finished:
+                # Cancelling an asyncio Future alone would leave the worker
+                # free to call a fallback model or dispatch another tool.
+                cancellation.request_cancel()
                 if fut is not None:
-                    await asyncio.wait_for(fut, timeout=5.0)
-            except asyncio.CancelledError:
-                pass
-            except asyncio.TimeoutError:
-                # Cleanup taking longer than 5s is treated as an expected timeout; no warning.
-                logger.debug("agent executor cleanup timed out after 5s for session %s", session_id)
-            except Exception as exc:
-                logger.warning("agent executor cleanup error (ignored): %s", exc, exc_info=True)
+                    fut.cancel()
+                await loop.run_in_executor(None, cancellation.cancel)
+            if disconnect is not None:
+                await asyncio.gather(disconnect, return_exceptions=True)
 
     return StreamingResponse(
         event_generator(),

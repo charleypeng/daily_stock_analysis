@@ -90,6 +90,7 @@ const mockStoreState = {
   activeStockContext: null as ActiveStockContext | null,
   stateContract: 'unbound' as 'unbound' | 'authoritative' | 'legacy',
   loading: false,
+  canStopStream: false,
   progressSteps: [] as ProgressStep[],
   sessionId: 'session-1',
   sessions: [
@@ -103,7 +104,8 @@ const mockStoreState = {
   ],
   sessionsLoading: false,
   chatError: null as ReturnType<typeof createParsedApiError> | null,
-  terminalStatus: null as 'timeout' | null,
+  terminalStatus: null as 'timeout' | 'stopped' | null,
+  terminalTraceId: undefined as string | undefined,
   loadSessions: mockLoadSessions,
   loadInitialSession: mockLoadInitialSession,
   switchSession: mockSwitchSession,
@@ -221,9 +223,11 @@ beforeEach(() => {
   mockStoreState.stateContract = 'unbound';
   mockStoreState.selectedSkillIds = null;
   mockStoreState.loading = false;
+  mockStoreState.canStopStream = false;
   mockStoreState.progressSteps = [];
   mockStoreState.chatError = null;
   mockStoreState.terminalStatus = null;
+  mockStoreState.terminalTraceId = undefined;
   mockStoreState.sessionsLoading = false;
   mockStoreState.sessionId = 'session-1';
   mockStoreState.sessions = [
@@ -292,7 +296,16 @@ beforeEach(() => {
 
 describe('ChatPage', () => {
 
-  it('keeps the existing waiting state for LiteLLM without offering a false stop', async () => {
+  it('stops an accepted cancellable run without starting another request', async () => {
+    mockStoreState.loading = true;
+    mockStoreState.canStopStream = true;
+    render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: '停止分析' }));
+    expect(mockStopStream).toHaveBeenCalledTimes(1);
+    expect(mockStartStream).not.toHaveBeenCalled();
+  });
+
+  it('keeps the waiting state when the server did not advertise cancellation', async () => {
     mockStoreState.loading = true;
 
     render(
@@ -510,6 +523,36 @@ describe('ChatPage', () => {
     expect(input).toHaveValue('风险呢');
     expect(screen.getByRole('button', { name: '前往 Agent 设置' })).toBeInTheDocument();
     expect(mockStartStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the receipt reachable after stopping without exporting a synthetic reply', async () => {
+    mockStoreState.terminalStatus = 'stopped';
+    mockStoreState.terminalTraceId = 'b'.repeat(32);
+    render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
+    expect(await screen.findByText(/已发出的模型请求仍可能计费/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '查看本次用量' })).toHaveAttribute('href', '/usage?trace_id=' + 'b'.repeat(32));
+    expect(mockStoreState.messages).toEqual([]);
+  });
+
+  it('offers usage reconciliation on an accepted turn that failed', async () => {
+    mockStoreState.chatError = createParsedApiError({
+      title: '分析出错', message: '服务超时', category: 'upstream_timeout',
+    });
+    mockStoreState.terminalTraceId = 'd'.repeat(32);
+    render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: '查看本次用量' }))
+      .toHaveAttribute('href', '/usage?trace_id=' + 'd'.repeat(32));
+    expect(mockStoreState.messages).toEqual([]);
+  });
+
+  it('links to usage only for replies with a task ID', async () => {
+    const traceId = 'a'.repeat(32);
+    mockStoreState.messages = [
+      { id: 'old', role: 'assistant', content: '旧回答' },
+      { id: 'new', role: 'assistant', content: '新回答', traceId },
+    ];
+    render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: '查看本次用量' })).toHaveAttribute('href', `/usage?trace_id=${traceId}`);
   });
 
   it('can display a historical Codex backend label without enabling that backend', async () => {

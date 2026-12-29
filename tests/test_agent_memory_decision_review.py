@@ -190,6 +190,29 @@ def test_review_prompt_line_hides_hit_rate_when_observe() -> None:
     assert "miss_reasons=stale_news" in line
 
 
+def test_chat_role_retains_server_identity_and_skips_ambiguous_comparisons():
+    from src.agent.stock_scope import StockIdentity, StockScope
+
+    agent = _make_agent(AgentMemory(enabled=True))
+    seen = []
+    agent.memory.get_stock_history = lambda code, limit=3: seen.append(code) or []
+    agent.memory.get_decision_signal_review = lambda code: seen.append(code)
+    cn = StockIdentity(stock_code="005930", canonical_id="sz005930", asset_type="stock")
+    kr = StockIdentity(stock_code="005930.KS", canonical_id="005930.KS", asset_type="stock")
+    ctx = AgentContext(query="q", stock_code=cn.stock_code)
+    ctx.meta["stock_scope"] = StockScope(
+        strict=True, identities=(cn,), expected_stock_code=cn.stock_code, allowed_stock_codes={cn.stock_code},
+    )
+    agent._build_memory_context(ctx)
+    assert seen == ["sz005930", "sz005930"]
+    ctx.meta["stock_scope"] = StockScope(
+        strict=True, mode="compare", identities=(cn, kr), expected_stock_code=cn.stock_code,
+        allowed_stock_codes={cn.stock_code, kr.stock_code},
+    )
+    assert not agent._build_memory_context(ctx)
+    assert seen == ["sz005930", "sz005930"]
+
+
 def test_build_memory_context_review_only_without_history() -> None:
     agent = _make_agent(AgentMemory(enabled=True))
     review = DecisionSignalReview(

@@ -9,7 +9,7 @@ import math
 import os
 import re
 import threading
-from typing import TYPE_CHECKING, Any, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Coroutine, Iterator, Optional, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
@@ -187,6 +187,19 @@ async def _read_result(response: httpx.Response, request_id: int) -> dict:
 
 
 async def _post(client: httpx.AsyncClient, url: str, method: str, params: dict, request_id: int = 0) -> dict:
+    try:
+        return await _send_http(client, url, method, params, request_id)
+    except (asyncio.CancelledError, httpx.TimeoutException):
+        # Cancel exactly the in-flight read, never initialization, notifications
+        # or a write whose acknowledgement may already have been lost.
+        if request_id and method in {"tools/list", "tools/call"} and params.get("name") != "memory_save":
+            with suppress(httpx.HTTPError, asyncio.TimeoutError, MagpieError):
+                notification = _send_http(client, url, "notifications/cancelled", {"requestId": request_id}, 0)
+                await asyncio.wait_for(notification, 0.5)
+        raise
+
+
+async def _send_http(client: httpx.AsyncClient, url: str, method: str, params: dict, request_id: int) -> dict:
     payload = {"jsonrpc": "2.0", "method": method, "params": params}
     if request_id:
         payload["id"] = request_id
@@ -358,51 +371,46 @@ async def _query(
 ) -> Optional[SearchResponse]:
     await initialize(client, url)
     request_id = 2
-    try:
-        listing = await _post(client, url, "tools/list", {}, request_id)
-        tools = listing.get("tools")
-        search = _approved_options(
-            tools, "web_search", allowed_domains=list(NEWS_DOMAINS), recency_days=service._effective_news_window_days(),
-        )
-        if listing.get("nextCursor") or search is None:
-            raise MagpieError("search_not_approved")
-        fetch = _approved_options(tools, "web_fetch", max_chars=_PAGE_CHARS)
-        arguments = {"query": f"{identity.canonical_id} stock news", **search}
+    listing = await _post(client, url, "tools/list", {}, request_id)
+    tools = listing.get("tools")
+    search = _approved_options(
+        tools, "web_search", allowed_domains=list(NEWS_DOMAINS), recency_days=service._effective_news_window_days(),
+    )
+    if listing.get("nextCursor") or search is None:
+        raise MagpieError("search_not_approved")
+    fetch = _approved_options(tools, "web_fetch", max_chars=_PAGE_CHARS)
+    arguments = {"query": f"{identity.canonical_id} stock news", **search}
+    check_tool_execution()
+    raise_if_stock_cancelled()
+    request_id = 3
+    result = await _post(client, url, "tools/call", {
+        "name": "web_search", "arguments": arguments,
+    }, request_id)
+    if result.get("isError", False) is not False:
+        raise MagpieError("tool_error")
+    evidence = get_current_news_evidence()
+    cutoff = evidence.as_of if evidence is not None else None
+    response = service.magpie_stock_news(identity, _citations(result, key), as_of=cutoff)
+    if not response or fetch is None:
+        return response
+
+    verified = []
+    for candidate in response.results[:_MAX_PAGES]:
         check_tool_execution()
         raise_if_stock_cancelled()
-        request_id = 3
-        result = await _post(client, url, "tools/call", {
-            "name": "web_search", "arguments": arguments,
-        }, request_id)
-        if result.get("isError", False) is not False:
-            raise MagpieError("tool_error")
-        evidence = get_current_news_evidence()
-        cutoff = evidence.as_of if evidence is not None else None
-        response = service.magpie_stock_news(identity, _citations(result, key), as_of=cutoff)
-        if not response or fetch is None:
-            return response
-
-        verified = []
-        for candidate in response.results[:_MAX_PAGES]:
-            check_tool_execution()
-            raise_if_stock_cancelled()
-            request_id += 1
-            args = {"url": candidate.url, **fetch}
-            page = await _post(client, url, "tools/call", {"name": "web_fetch", "arguments": args}, request_id)
-            dates = _confirmed_page(page, candidate.url, identity, key)
-            if dates is None:
-                continue
-            confirmed = service.confirm_magpie_news(candidate, dates, as_of=cutoff)
-            if confirmed is not None:
-                verified.append(confirmed)
-        if not verified:
-            raise MagpieError("page_unverified")
-        response.results = verified
-        return response
-    except (asyncio.CancelledError, httpx.TimeoutException):
-        with suppress(httpx.HTTPError, asyncio.TimeoutError, MagpieError):
-            await asyncio.wait_for(_post(client, url, "notifications/cancelled", {"requestId": request_id}), 0.5)
-        raise
+        request_id += 1
+        args = {"url": candidate.url, **fetch}
+        page = await _post(client, url, "tools/call", {"name": "web_fetch", "arguments": args}, request_id)
+        dates = _confirmed_page(page, candidate.url, identity, key)
+        if dates is None:
+            continue
+        confirmed = service.confirm_magpie_news(candidate, dates, as_of=cutoff)
+        if confirmed is not None:
+            verified.append(confirmed)
+    if not verified:
+        raise MagpieError("page_unverified")
+    response.results = verified
+    return response
 
 
 @asynccontextmanager
@@ -426,26 +434,34 @@ async def mcp_http_client(url: str, key: str, timeout: float):
                     await asyncio.wait_for(close_session(), 0.5)
 
 
+_T = TypeVar("_T")
+
+
+async def wait_for_mcp_read(request: Coroutine[Any, Any, _T], timeout: float) -> _T:
+    """Stop a silent web or memory request on tool timeout or stock cancellation."""
+    task = asyncio.create_task(request)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    try:
+        while not task.done():
+            check_tool_execution()
+            raise_if_stock_cancelled()
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise MagpieError("deadline_exceeded")
+            await asyncio.wait([task], timeout=min(remaining, 0.05))
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 async def _session(
     url: str, key: str, identity: StockIdentity, service: SearchService, timeout: float,
 ) -> Optional[SearchResponse]:
     async with mcp_http_client(url, key, timeout) as client:
-        task = asyncio.create_task(_query(client, url, key, identity, service))
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
-        try:
-            while not task.done():
-                check_tool_execution()
-                raise_if_stock_cancelled()
-                remaining = deadline - loop.time()
-                if remaining <= 0:
-                    raise MagpieError("deadline_exceeded")
-                await asyncio.wait([task], timeout=min(remaining, 0.05))
-            return task.result()
-        finally:
-            if not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+        return await wait_for_mcp_read(_query(client, url, key, identity, service), timeout)
 
 
 def search_stock(

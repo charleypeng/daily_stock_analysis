@@ -72,12 +72,14 @@ def mentions_subject(text: str, canonical_id: str) -> bool:
     """Match a complete exchange-qualified identity or an unambiguous symbol."""
     cn = re.fullmatch(r"(sh|sz|bj)(\d{6})", canonical_id)
     if cn:
+        from src.services.stock_code_utils import resolve_daily_stock_identity
         from src.services.stock_list_parser import parse_analysis_target
 
         exchange, code = cn.groups()
         # An explicit non-default exchange cannot be inferred from a bare code.
         symbol = rf"{exchange}{code}|{code}\.{exchange}"
-        if parse_analysis_target(code).canonical_id == canonical_id:
+        identity = resolve_daily_stock_identity(code)
+        if identity and identity.market == "cn" and parse_analysis_target(code).canonical_id == canonical_id:
             symbol += rf"|{code}"
     elif re.fullmatch(r"hk\d{5}", canonical_id):
         symbol = rf"{canonical_id}|{canonical_id[2:]}\.HK"
@@ -131,8 +133,10 @@ class NewsCitation(BaseModel):
         return self
 
 
-def stored_news_citations(raw_result: Any, stock_code: Optional[str] = None) -> list[NewsCitation]:
-    """Revalidate the top-level server snapshot without re-querying today's news."""
+def stored_news_citations(
+    raw_result: Any, stock_code: Optional[str] = None, *, as_of: datetime | str | None = None,
+) -> list[NewsCitation]:
+    """Use only evidence already retrieved when this report was saved."""
     rows = raw_result.get("news_citations") if isinstance(raw_result, dict) else None
     if not isinstance(rows, list) or not rows:
         return []
@@ -144,11 +148,24 @@ def stored_news_citations(raw_result: Any, stock_code: Optional[str] = None) -> 
     target = parse_analysis_target(code)
     if target.asset_type != ParseStatus.STOCK:
         return []
+    cutoff = None
+    if as_of is not None:
+        try:
+            # Naive AnalysisHistory timestamps use server local time. News
+            # timestamps always carry their own offset.
+            when = datetime.fromisoformat(as_of.replace("Z", "+00:00")) if isinstance(as_of, str) else as_of
+            if not isinstance(when, datetime):
+                return []
+            cutoff = when.astimezone(timezone.utc)
+        except (ValueError, OverflowError, OSError):
+            return []
     unique = {}
     for row in rows[:5]:
         try:
             citation = NewsCitation.model_validate(row)
         except ValidationError:
+            continue
+        if cutoff is not None and news_timestamp(citation.retrieved_at) > cutoff:
             continue
         if citation.canonical_id == target.canonical_id:
             unique.setdefault(citation.evidence_id, citation)

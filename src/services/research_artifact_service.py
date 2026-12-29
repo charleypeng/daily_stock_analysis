@@ -38,7 +38,7 @@ def build_research_artifact(
         else f"report:{stock_code}:{query_id}" if query_id else f"report:{stock_code}"
     )
 
-    evidence = _build_evidence(details, context_overview, stock_code)
+    evidence = _build_evidence(details, context_overview, stock_code, _value(meta, "created_at"))
     if evidence_items is not None:
         evidence.extend(dict(item) for item in evidence_items)
 
@@ -94,7 +94,7 @@ def _build_thesis(summary: Any) -> Dict[str, Any]:
     }
 
 
-def _build_evidence(details: Any, context_overview: Any, stock_code: str) -> List[Dict[str, Any]]:
+def _build_evidence(details: Any, context_overview: Any, stock_code: str, created_at: Any) -> List[Dict[str, Any]]:
     evidence: List[Dict[str, Any]] = []
     blocks = _value(context_overview, "blocks") or []
     for index, block in enumerate(blocks):
@@ -116,7 +116,9 @@ def _build_evidence(details: Any, context_overview: Any, stock_code: str) -> Lis
             },
         })
 
-    citations = stored_news_citations({"news_citations": _value(details, "news_citations")}, stock_code)
+    citations = stored_news_citations(
+        {"news_citations": _value(details, "news_citations")}, stock_code, as_of=created_at,
+    )
     for item in citations:
         evidence.append({
             "id": item.evidence_id, "source_type": "news",

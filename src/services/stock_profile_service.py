@@ -414,7 +414,10 @@ class StockProfileService:
             },
             "details": {
                 "news_content": detail.get("news_content"),
-                "news_citations": stored_news_citations(raw_result, detail.get("stock_code")),
+                "news_citations": stored_news_citations(
+                    raw_result, detail.get("storage_stock_code") or detail.get("stock_code"),
+                    as_of=detail.get("created_at"),
+                ),
                 "empty_news_disclosure": detail.get("empty_news_disclosure"),
                 "analysis_context_pack_overview": context_overview,
                 "financial_report": detail.get("financial_report")

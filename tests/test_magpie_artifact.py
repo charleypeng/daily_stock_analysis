@@ -81,6 +81,51 @@ def test_snapshot_is_reproducible_scriptless_and_has_no_private_content(lang, si
     assert exporter.build_snapshot(row)["revision"] != snapshot["revision"]
 
 
+def test_method_projection_uses_only_the_recorded_provenance_fields():
+    from api.v1.schemas.history import ReportDetails
+    from src.services.report_builder_service import build_analysis_report_payload
+
+    row = _report()
+    raw = json.loads(row.raw_result)
+    raw["skill_versions"].extend([None, {"source": "current"}, dict(raw["skill_versions"][0], markets=[{}])])
+    details = ReportDetails(raw_result=raw)
+    methods = [item.model_dump() for item in details.skill_versions]
+    assert [item["name"] for item in methods] == ["momentum_quality", "internal_method"]
+    assert set(methods[0]) == {"name", "source", "markets", "version", "sha256"}
+    assert _PRIVATE not in str(methods)
+    report = build_analysis_report_payload({"details": {"raw_result": raw}}, row.query_id, row.code)
+    assert report["details"]["skill_versions"] == methods
+    assert ReportDetails(raw_result={"skill_versions": "old"}).skill_versions is None
+
+
+def test_same_publication_with_later_retrieval_is_excluded_everywhere():
+    from src.services.magpie_memory import report_item
+    from src.services.news_citations import stored_news_citations
+    from src.services.report_builder_service import build_analysis_report_payload
+    from src.services.research_artifact_service import build_research_artifact
+
+    row = _report()
+    row.created_at = _TIME.replace(microsecond=123456)
+    valid = dict(_source("on-time"), retrieved_at="2025-05-29T23:32:00.123456+08:00")
+    future = dict(_source("revised"), retrieved_at="2025-05-29T15:32:00.123457Z")
+    raw = {"code": row.code, "news_citations": [future, valid]}
+    row.raw_result = json.dumps(raw)
+    assert not stored_news_citations(raw, as_of="invalid")
+    local_time = row.created_at.astimezone().replace(tzinfo=None)
+    assert [c.url for c in stored_news_citations(raw, as_of=local_time)] == [valid["url"]]
+    report = build_analysis_report_payload(
+        {"meta": {"created_at": row.created_at.isoformat()}, "details": {"raw_result": raw}},
+        row.query_id, row.code,
+    )
+    assert report["details"]["news_citations"] == [valid]
+    report["details"]["news_citations"] = [future, valid]
+    evidence = build_research_artifact(report)["evidence"]
+    assert [e["id"] for e in evidence if e["source_type"] == "news"] == [valid["evidence_id"]]
+    assert [e["id"] for e in exporter.build_snapshot(row)["evidence"]] == [valid["evidence_id"]]
+    text = report_item(row).text
+    assert valid["url"] in text and future["url"] not in text
+
+
 def test_snapshot_displays_one_report_offset_and_preserves_original_evidence_times():
     snapshot = exporter.build_snapshot(_report())
     snapshot["created_at"] = "2025-05-30T09:00:00+08:00"

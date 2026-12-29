@@ -14,11 +14,11 @@ import re
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from src.agent.magpie_mcp import MagpieError, local_mcp_client
-from src.analysis_memory_prompt import structured_advice
+from src.analysis_memory_prompt import stock_subject, structured_advice
 from src.config import get_config
 from src.report_language import normalize_report_language
 from src.schemas.decision_action import localize_action_label
-from src.services.magpie_memory import report_methods, report_object, stock_subject
+from src.services.magpie_memory import report_methods, report_object
 from src.services.news_citations import news_timestamp
 from src.services.research_artifact_service import build_research_artifact
 from src.storage import AnalysisHistory, read_only_database
@@ -92,7 +92,7 @@ def build_snapshot(row: AnalysisHistory) -> dict:
         raw = report_object(row.raw_result)
         score = row.sentiment_score
         artifact = build_research_artifact({
-            "meta": {"id": row.id, "stock_code": row.code, "created_at": snapshot["created_at"]},
+            "meta": {"id": row.id, "stock_code": row.code, "created_at": at.isoformat()},
             "summary": {
                 "action": structured_advice(row),
                 "sentiment_score": score if type(score) is int and 0 <= score <= 100 else None,

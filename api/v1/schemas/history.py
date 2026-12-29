@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from api.v1.schemas.market_phase import MarketPhaseSummary
 from api.v1.schemas.research_artifact import ResearchArtifact
 from src.schemas.decision_action import DecisionAction
+from src.schemas.skill_revision import SkillRevision, stored_skill_revisions
 from src.services.news_citations import NewsCitation
 
 
@@ -319,6 +320,7 @@ class ReportDetails(BaseModel):
 
     news_content: Optional[str] = Field(None, description="新闻摘要")
     news_citations: Optional[List[NewsCitation]] = Field(None, max_length=5, description="分析时使用的外部新闻引用")
+    skill_versions: Optional[List[SkillRevision]] = Field(None, max_length=12, description="分析时使用的研究方法版本")
     empty_news_disclosure: Optional[str] = Field(
         None,
         description="新闻检索未执行或零命中时的用户可见披露",
@@ -347,6 +349,8 @@ class ReportDetails(BaseModel):
 
     @model_validator(mode="after")
     def populate_context_derived_details(self) -> "ReportDetails":
+        if self.skill_versions is None:
+            self.skill_versions = stored_skill_revisions(self.raw_result) or None
         if self.concept_rankings is None and self.context_snapshot is not None:
             try:
                 from src.utils.data_processing import extract_board_detail_fields

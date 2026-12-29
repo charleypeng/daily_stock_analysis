@@ -452,6 +452,13 @@ export interface NewsCitation {
 export interface ReportDetails {
   newsContent?: string;
   newsCitations?: NewsCitation[] | null;
+  skillVersions?: Array<{
+    name: string;
+    version: string;
+    source: 'builtin' | 'local';
+    markets: string[];
+    sha256: string;
+  }> | null;
   emptyNewsDisclosure?: string;
   rawResult?: Record<string, unknown>;
   contextSnapshot?: Record<string, unknown> & { marketReviewPayload?: MarketReviewPayload };

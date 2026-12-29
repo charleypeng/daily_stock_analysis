@@ -53,6 +53,7 @@ def _add_signal(
     db: DatabaseManager,
     *,
     code: str = "600519",
+    market: str = "cn",
     action: str = "buy",
     horizon: str = "3d",
     status: str = "active",
@@ -63,7 +64,7 @@ def _add_signal(
         row = DecisionSignalRecord(
             stock_code=code,
             stock_name="Review fixture",
-            market="cn",
+            market=market,
             source_type="analysis",
             source_report_id=20_000 + index,
             trace_id=f"review-{code}-{action}-{horizon}-{index}",
@@ -87,6 +88,7 @@ def _add_outcome(
     db: DatabaseManager,
     *,
     signal_id: int,
+    market: str = "cn",
     horizon: str = "3d",
     eval_status: str = "completed",
     outcome: str | None = "hit",
@@ -113,7 +115,7 @@ def _add_outcome(
             min_low=94.0,
             stock_return_pct=stock_return_pct,
             action=action,
-            market="cn",
+            market=market,
             market_phase="postmarket",
             source_type="analysis",
             source_agent="fixture",
@@ -144,6 +146,7 @@ def _seed_completed_outcomes(
     *,
     outcomes: tuple[str, ...],
     code: str = "600519",
+    market: str = "cn",
     horizon: str = "3d",
     data_quality_level: str = "high",
 ) -> list[int]:
@@ -151,12 +154,13 @@ def _seed_completed_outcomes(
     missed_signal_ids: list[int] = []
     for index, outcome_value in enumerate(outcomes):
         signal_id = _add_signal(
-            db, code=code, horizon=horizon, data_quality_level=data_quality_level, index=index,
+            db, code=code, market=market, horizon=horizon, data_quality_level=data_quality_level, index=index,
         )
         stock_return_pct = {"hit": 2.0, "miss": -2.0, "neutral": 0.0}[outcome_value]
         _add_outcome(
             db,
             signal_id=signal_id,
+            market=market,
             horizon=horizon,
             outcome=outcome_value,
             stock_return_pct=stock_return_pct,
@@ -383,8 +387,21 @@ def test_review_endpoint_observe_and_invalid_params(client_and_db) -> None:
     assert bad_horizon_resp.status_code == 400, bad_horizon_resp.text
 
 
+def test_reviews_separate_markets_and_indices_with_the_same_digits(isolated_db):
+    service = DecisionSignalOutcomeService(db_manager=isolated_db)
+    for index, (code, market, result) in enumerate([
+        ("000001", "cn", "miss"), ("sh000001", "cn", "hit"),
+        ("005930", "cn", "hit"), ("005930", "kr", "miss"),
+    ]):
+        sid = _add_signal(isolated_db, code=code, market=market, index=index)
+        _add_outcome(isolated_db, signal_id=sid, market=market, outcome=result)
+    for code, expected in [("000001", 0.0), ("000001.SH", 100.0), ("005930.SZ", 100.0), ("005930", 0.0)]:
+        review = service.get_stock_review(code)
+        assert review["sample_size"] == 1 and review["hit_rate_pct"] == expected, code
+
+
 def test_get_stock_review_alias_inputs_resolve_to_canonical_storage(isolated_db) -> None:
-    _seed_completed_outcomes(isolated_db, outcomes=("hit",) * 12, code="HK00700")
+    _seed_completed_outcomes(isolated_db, outcomes=("hit",) * 12, code="HK00700", market="hk")
     service = DecisionSignalOutcomeService(db_manager=isolated_db)
 
     for alias in ("HK00700", "00700", "00700.HK", "hk00700"):
@@ -398,7 +415,7 @@ def test_get_stock_review_alias_inputs_resolve_to_canonical_storage(isolated_db)
 
 def test_get_stock_review_alias_cn_suffix_and_lowercase_us(isolated_db) -> None:
     _seed_completed_outcomes(isolated_db, outcomes=("hit",) * 12, code="600519")
-    _seed_completed_outcomes(isolated_db, outcomes=("miss",) * 12, code="AAPL")
+    _seed_completed_outcomes(isolated_db, outcomes=("miss",) * 12, code="AAPL", market="us")
     service = DecisionSignalOutcomeService(db_manager=isolated_db)
 
     cn_review = service.get_stock_review("600519.SH")
@@ -451,7 +468,7 @@ def test_get_stock_review_free_text_reason_code_bucketed_as_other(isolated_db) -
 
 def test_review_endpoint_hk_alias_returns_canonical_review(client_and_db) -> None:
     client, db = client_and_db
-    _seed_completed_outcomes(db, outcomes=("hit",) * 12, code="HK00700")
+    _seed_completed_outcomes(db, outcomes=("hit",) * 12, code="HK00700", market="hk")
 
     resp = client.get("/api/v1/decision-signals/stocks/00700/review")
 
