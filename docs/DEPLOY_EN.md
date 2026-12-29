@@ -55,6 +55,8 @@ docker-compose -f ./docker/docker-compose.yml logs -f
 docker-compose -f ./docker/docker-compose.yml ps
 ```
 
+The bundled Compose configuration checks HTTP readiness for `server` only. It contacts `/api/health` directly on the configured container port and requires HTTP 200 with JSON `status` set to `ok`. The default `analyzer` runs the scheduler. For standalone `docker run` and custom Compose deployments, configure a check appropriate to the process. On upgrades, compare any mounted strategy YAML files with the image versions. Files on the host take precedence.
+
 ### 3.1 Resource Recommendations
 
 The default `docker/docker-compose.yml` sets `limits.memory: 1G` and `reservations.memory: 512M` for each service. Treat this as the recommended starting point for full analysis workloads.

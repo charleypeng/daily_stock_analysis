@@ -2,6 +2,9 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import yaml
@@ -73,6 +76,43 @@ def test_docker_compose_injects_env_without_single_file_env_mount() -> None:
     assert "../.env:/app/.env" not in common["volumes"]
     assert not any(str(volume).startswith("../.env:") for volume in common["volumes"])
     assert "../longbridge_tokens:/home/dsa/.longbridge" in common["volumes"]
+
+
+def test_compose_healthcheck_requires_a_ready_api_on_the_server_port() -> None:
+    services = yaml.safe_load((REPO_ROOT / "docker/docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    assert "healthcheck" not in services["analyzer"]
+    assert "HEALTHCHECK" not in (REPO_ROOT / "docker/Dockerfile").read_text(encoding="utf-8")
+    command = services["server"]["command"]
+    probe = services["server"]["healthcheck"]["test"]
+    assert probe[:2] == ["CMD", "python"]
+    assert probe[-1] == command[command.index("--port") + 1]
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path == "/api/health"
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(body)
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        check = [sys.executable, *probe[2:-1], str(server.server_port)]
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+        thread.start()
+        try:
+            for status, body, expected in (
+                (200, b'{"status":"ok"}', 0),
+                (200, b'{"status":"starting"}', 1),
+                (200, b'<html>login</html>', 1),
+                (302, b'{"status":"ok"}', 1),
+                (503, b'{"status":"ok"}', 1),
+            ):
+                result = subprocess.run(check, capture_output=True, timeout=10)
+                assert result.returncode == expected, result.stderr
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+    assert subprocess.run(check, capture_output=True, timeout=10).returncode == 1
 
 
 def test_docker_compose_default_memory_recommendation_is_not_512m() -> None:

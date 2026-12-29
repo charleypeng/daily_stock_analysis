@@ -55,6 +55,8 @@ docker-compose -f ./docker/docker-compose.yml logs -f
 docker-compose -f ./docker/docker-compose.yml ps
 ```
 
+仓库的 Compose 只为 `server` 检查 HTTP 就绪状态。探针直连容器内实际监听端口的 `/api/health`，收到 HTTP 200 且 JSON 中 `status` 为 `ok` 才算成功。`analyzer` 默认只运行调度器。单独使用 `docker run` 或自定义 Compose 时，请根据服务类型自行配置健康检查。升级时也要核对挂载的策略目录，宿主机同名 YAML 会覆盖镜像内的版本。
+
 启动成功后，在浏览器输入 `http://服务器公网IP:8000` 即可打开 Web 管理界面。如果打不开，记得先在云服务器控制台的「安全组」里放行 8000 端口。
 
 > 不知道怎么访问？→ [云服务器 Web 界面访问指南](deploy-webui-cloud.md)

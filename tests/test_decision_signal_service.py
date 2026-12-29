@@ -7,7 +7,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from math import inf, nan
 from pathlib import Path
 from types import SimpleNamespace
@@ -466,7 +466,10 @@ def test_list_signals_backfill_uses_saved_intraday_ttl_metadata(
     created_offset,
     expected_ttl,
 ) -> None:
-    report_created_at = utc_naive_now().replace(microsecond=0) - created_offset
+    # AnalysisHistory stores local wall time. Shift the instant before converting
+    # so that elapsed TTL remains correct across timezone and DST boundaries.
+    instant = datetime.now(timezone.utc).replace(microsecond=0) - created_offset
+    report_created_at = instant.astimezone().replace(tzinfo=None)
     record_id = isolated_db.save_analysis_history(
         result=_history_result(),
         query_id=f"query-lazy-signal-ttl-{market_phase_summary['phase']}",
@@ -559,7 +562,7 @@ def test_list_signals_invalidates_stale_backfill_when_newer_opposing_signal_exis
         context_snapshot={"market_phase_summary": {"phase": "postmarket"}},
         save_snapshot=True,
     )
-    report_created_at = utc_naive_now() - timedelta(hours=1)
+    report_created_at = (datetime.now(timezone.utc) - timedelta(hours=1)).astimezone().replace(tzinfo=None)
     with isolated_db.get_session() as session:
         row = session.query(AnalysisHistory).filter(AnalysisHistory.id == record_id).one()
         row.created_at = report_created_at

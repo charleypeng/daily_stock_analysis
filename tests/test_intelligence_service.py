@@ -238,6 +238,17 @@ class IntelligenceServiceTestCase(unittest.TestCase):
         with self.assertRaises(IntelligenceServiceError):
             self.service.create_source(payload)
 
+    def test_feed_request_does_not_reuse_previous_proxy_environment(self) -> None:
+        # Let Requests merge environment settings, intercepting only the final HTTP send.
+        url = "https://feeds.example.com/rss.xml"
+        with patch("requests.adapters.HTTPAdapter.send", side_effect=lambda *a, **kw: requests.Response()) as send:
+            with patch.dict(os.environ, {"all_proxy": "http://proxy.invalid"}, clear=True):
+                self.service._get_with_validated_dns(url, stream=True, allow_redirects=False)
+            with patch.dict(os.environ, {}, clear=True):
+                self.service._get_with_validated_dns(url, stream=True, allow_redirects=False)
+        self.assertEqual(send.call_count, 2)
+        self.assertFalse(send.call_args.kwargs["proxies"])
+
     def test_fetch_enabled_sources_is_fail_open(self) -> None:
         self.service.create_source({"name": "good-feed", "url": "https://feeds.example.com/rss.xml", "scope_type": "market"})
         bad = self.service.create_source({"name": "bad-feed", "url": "https://bad.example.com/rss.xml", "scope_type": "market"})
