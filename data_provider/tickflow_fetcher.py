@@ -33,12 +33,13 @@ from .base import (
     BaseFetcher,
     DataFetchError,
     STANDARD_COLUMNS,
+    cn_lots_to_shares,
     is_bse_code,
     is_kc_cy_stock,
     is_st_stock,
     normalize_stock_code,
 )
-from .realtime_types import RealtimeSource, UnifiedRealtimeQuote, safe_int
+from .realtime_types import RealtimeSource, UnifiedRealtimeQuote
 
 
 logger = logging.getLogger(__name__)
@@ -219,7 +220,7 @@ class TickFlowFetcher(BaseFetcher):
             normalized[column] = pd.to_numeric(raw.get(column), errors="coerce")
 
         # TickFlow daily volume is in lots for A-shares; project standard is shares.
-        normalized["volume"] = self._cn_lots_to_shares(raw.get("volume"))
+        normalized["volume"] = cn_lots_to_shares(raw.get("volume"))
         has_upstream_pct_chg = False
         if "pct_chg" in raw.columns:
             normalized["pct_chg"] = pd.to_numeric(raw["pct_chg"], errors="coerce")
@@ -302,15 +303,6 @@ class TickFlowFetcher(BaseFetcher):
     @classmethod
     def _ratio_series_to_percent(cls, series: pd.Series) -> pd.Series:
         return pd.to_numeric(series, errors="coerce") * 100.0
-
-    @classmethod
-    def _cn_lots_to_shares(cls, lots: Any, default: Optional[int] = None) -> Any:
-        if isinstance(lots, pd.Series):
-            return pd.to_numeric(lots, errors="coerce") * 100
-        volume = safe_int(lots, default)
-        if volume is None:
-            return default
-        return volume * 100
 
     @staticmethod
     def _extract_name(quote: Dict[str, Any]) -> str:
@@ -848,7 +840,7 @@ class TickFlowFetcher(BaseFetcher):
         open_price = self._safe_float(quote.get("open"))
         high = self._safe_float(quote.get("high"))
         low = self._safe_float(quote.get("low"))
-        volume = self._cn_lots_to_shares(quote.get("volume"), default=0)
+        volume = cn_lots_to_shares(quote.get("volume"))
         amount = self._safe_float(quote.get("amount")) or 0.0
         change_amount = self._safe_float(ext.get("change_amount"))
         if change_amount is None and prev_close is not None:

@@ -241,6 +241,13 @@ class TestTushareFetcherNormalizeData(unittest.TestCase):
         self.assertEqual(out.iloc[0]["amount"], 50000.0)
         self.assertEqual(out.iloc[0]["code"], "600519")
 
+    def test_normalize_data_converts_numeric_text_before_scaling(self) -> None:
+        fetcher = self._make_fetcher()
+        raw = self._sample_daily_frame().assign(vol="1.15", amount="1.5")
+        result = fetcher._normalize_data(raw, "600519")
+        self.assertEqual(result.iloc[0]["volume"], 115)
+        self.assertEqual(result.iloc[0]["amount"], 1500)
+
     def test_normalize_data_hk_skips_volume_amount_scaling(self) -> None:
         fetcher = self._make_fetcher()
         out = fetcher._normalize_data(self._sample_daily_frame(), "HK00700")

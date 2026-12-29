@@ -47,7 +47,10 @@ from tenacity import (
 from src.patches.eastmoney_patch import eastmoney_patch
 from src.config import get_config
 from src.services.stock_list_parser import ParseStatus, parse_analysis_target
-from .base import BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS, is_bse_code, is_st_stock, is_kc_cy_stock, normalize_stock_code
+from .base import (
+    BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS,
+    cn_lots_to_shares, eastmoney_cn_history, is_bse_code, is_st_stock, is_kc_cy_stock, normalize_stock_code,
+)
 from .board_rankings import BOARD_MOVERS_SAMPLE_SOURCE, is_broad_hotspot_board
 from .realtime_types import (
     UnifiedRealtimeQuote, ChipDistribution, RealtimeSource, chip_unavailable, chip_error_code,
@@ -672,7 +675,7 @@ class AkshareFetcher(BaseFetcher):
                 logger.info(
                     f"[API Response] ak.stock_zh_a_hist succeeded: {len(df)} rows, elapsed {api_elapsed:.2f}s"
                 )
-                return df
+                return eastmoney_cn_history(df)
             else:
                 logger.warning("[API Response] ak.stock_zh_a_hist returned empty data")
                 return pd.DataFrame()
@@ -851,7 +854,7 @@ class AkshareFetcher(BaseFetcher):
                     f"[API Response] ak.fund_etf_hist_em returned empty data, elapsed {api_elapsed:.2f}s"
                 )
             
-            return df
+            return eastmoney_cn_history(df)
             
         except Exception as e:
             error_msg = str(e).lower()
@@ -1268,7 +1271,7 @@ class AkshareFetcher(BaseFetcher):
                 price=safe_float(row.get('最新价')),
                 change_pct=safe_float(row.get('涨跌幅')),
                 change_amount=safe_float(row.get('涨跌额')),
-                volume=safe_int(row.get('成交量')),
+                volume=cn_lots_to_shares(row.get('成交量')),
                 amount=safe_float(row.get('成交额')),
                 volume_ratio=safe_float(row.get('量比')),
                 turnover_rate=safe_float(row.get('换手率')),
@@ -1691,7 +1694,7 @@ class AkshareFetcher(BaseFetcher):
                 price=safe_float(row.get('最新价')),
                 change_pct=safe_float(row.get('涨跌幅')),
                 change_amount=safe_float(row.get('涨跌额')),
-                volume=safe_int(row.get('成交量')),
+                volume=cn_lots_to_shares(row.get('成交量')),
                 amount=safe_float(row.get('成交额')),
                 volume_ratio=safe_float(row.get('量比')),
                 turnover_rate=safe_float(row.get('换手率')),

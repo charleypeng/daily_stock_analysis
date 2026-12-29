@@ -34,7 +34,10 @@ from tenacity import (
     before_sleep_log,
 )
 
-from .base import BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS,is_bse_code, is_st_stock, is_kc_cy_stock, normalize_stock_code, _is_hk_market
+from .base import (
+    BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS, cn_lots_to_shares,
+    is_bse_code, is_st_stock, is_kc_cy_stock, normalize_stock_code, _is_hk_market,
+)
 from .realtime_types import UnifiedRealtimeQuote, ChipDistribution, chip_unavailable, chip_error_code
 from src.config import get_config
 from src.core.trading_calendar import get_effective_trading_date
@@ -910,10 +913,10 @@ class TushareFetcher(BaseFetcher):
         
         # 成交量 / 成交额：仅 A 股类接口做单位换算（港股 hk_daily 不换算）
         if 'volume' in df.columns and not is_hk:
-            df['volume'] = df['volume'] * 100
+            df['volume'] = cn_lots_to_shares(df['volume'])
         
         if 'amount' in df.columns and not is_hk:
-            df['amount'] = df['amount'] * 1000
+            df['amount'] = pd.to_numeric(df['amount'], errors='coerce') * 1000
         
         # 添加股票代码列
         df['code'] = stock_code
@@ -1104,8 +1107,6 @@ class TushareFetcher(BaseFetcher):
             change_amount = price - pre_close
             change_pct = (change_amount / pre_close) * 100
 
-            raw_volume = safe_int(row.get('volume'))
-            volume = raw_volume // 100 if raw_volume is not None else None
             raw_name = row.get('name')
             name = "" if pd.isna(raw_name) else str(raw_name)
 
@@ -1117,7 +1118,7 @@ class TushareFetcher(BaseFetcher):
                 price=price,
                 change_pct=round(change_pct, 2),
                 change_amount=round(change_amount, 2),
-                volume=volume,  # 转换为手
+                volume=safe_int(row.get('volume')),  # 旧版新浪接口已经按股返回
                 amount=safe_float(row.get('amount')),
                 high=safe_float(row.get('high')),
                 low=safe_float(row.get('low')),
